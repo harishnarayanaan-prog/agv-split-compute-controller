@@ -1,0 +1,318 @@
+{
+  "components": [
+    {
+      "bom-ref": "requirements-L8",
+      "description": "requirements line 8: numpy==2.4.6; python_version < \"3.12\"     --hash=sha256:0ab0a9c4ffb1a6d95ef519fe4247dba8eb6b18ad93999f76b7f657039acabd47     --hash=sha256:89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93     --hash=sha256:1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147     --hash=sha256:5f9fb9157b4ce2971008323afe46053787b526ef624fea915b261468a8421a0f     --hash=sha256:90f9849678c75fe7afa2d348ac842c168b0a4d3d61919687216dfc547976d853     --hash=sha256:d8e8286dd7cea7895157318d1b91cdacac64c479f3cbc8dce548331728484751     --hash=sha256:f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "0ab0a9c4ffb1a6d95ef519fe4247dba8eb6b18ad93999f76b7f657039acabd47"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "5f9fb9157b4ce2971008323afe46053787b526ef624fea915b261468a8421a0f"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "90f9849678c75fe7afa2d348ac842c168b0a4d3d61919687216dfc547976d853"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "d8e8286dd7cea7895157318d1b91cdacac64c479f3cbc8dce548331728484751"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda"
+            }
+          ],
+          "type": "distribution",
+          "url": "https://pypi.org/simple/numpy/"
+        }
+      ],
+      "name": "numpy",
+      "purl": "pkg:pypi/numpy@2.4.6",
+      "type": "library",
+      "version": "2.4.6"
+    },
+    {
+      "bom-ref": "requirements-L16",
+      "description": "requirements line 16: numpy==2.5.5; python_version >= \"3.12\"     --hash=sha256:a0750f2156d53446caca85663d0b65d67214e1664b9050454a731ea1418d176a     --hash=sha256:704d819265e5d1064d932968e9ee85fff2103ccc78c05b878c06943ba27b8507     --hash=sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30     --hash=sha256:ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33     --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4     --hash=sha256:e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68     --hash=sha256:cc6eb7502facce90349b4097a26821af224aaa0ab36e78304711cdb544352882     --hash=sha256:c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe     --hash=sha256:20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710     --hash=sha256:5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "704d819265e5d1064d932968e9ee85fff2103ccc78c05b878c06943ba27b8507"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "a0750f2156d53446caca85663d0b65d67214e1664b9050454a731ea1418d176a"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "cc6eb7502facce90349b4097a26821af224aaa0ab36e78304711cdb544352882"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68"
+            }
+          ],
+          "type": "distribution",
+          "url": "https://pypi.org/simple/numpy/"
+        }
+      ],
+      "name": "numpy",
+      "purl": "pkg:pypi/numpy@2.5.5",
+      "type": "library",
+      "version": "2.5.5"
+    },
+    {
+      "bom-ref": "requirements-L1",
+      "description": "requirements line 1: opencv-python==5.1.0.95     --hash=sha256:a36fc15cb1ccf31dc2883ff9f13b214340267ff1ff4c51f198ea3d6a4a6cbdbb     --hash=sha256:63ad2b9e34c8ee4acde30fd93a162bc91f53480273f595667fedb5bb65ce6069     --hash=sha256:4764e8da33b82ccacaf1e6601224d3d1570e97fbdb8343834415260bd5afcbd4     --hash=sha256:54e3be8acbda657c51227379a657a706a4e88032ce4a070728a8d6531e7c9ffc     --hash=sha256:ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9     --hash=sha256:3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "4764e8da33b82ccacaf1e6601224d3d1570e97fbdb8343834415260bd5afcbd4"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "54e3be8acbda657c51227379a657a706a4e88032ce4a070728a8d6531e7c9ffc"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "63ad2b9e34c8ee4acde30fd93a162bc91f53480273f595667fedb5bb65ce6069"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "a36fc15cb1ccf31dc2883ff9f13b214340267ff1ff4c51f198ea3d6a4a6cbdbb"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9"
+            }
+          ],
+          "type": "distribution",
+          "url": "https://pypi.org/simple/opencv-python/"
+        }
+      ],
+      "name": "opencv-python",
+      "purl": "pkg:pypi/opencv-python@5.1.0.95",
+      "type": "library",
+      "version": "5.1.0.95"
+    },
+    {
+      "bom-ref": "requirements-L27",
+      "description": "requirements line 27: pyserial==3.5     --hash=sha256:c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0     --hash=sha256:3c77e014170dfffbd816e6ffc205e9842efb10be9f58ec16d3e8675b4925cddb",
+      "externalReferences": [
+        {
+          "comment": "implicit dist url",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "3c77e014170dfffbd816e6ffc205e9842efb10be9f58ec16d3e8675b4925cddb"
+            },
+            {
+              "alg": "SHA-256",
+              "content": "c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0"
+            }
+          ],
+          "type": "distribution",
+          "url": "https://pypi.org/simple/pyserial/"
+        }
+      ],
+      "name": "pyserial",
+      "purl": "pkg:pypi/pyserial@3.5",
+      "type": "library",
+      "version": "3.5"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "requirements-L1"
+    },
+    {
+      "ref": "requirements-L16"
+    },
+    {
+      "ref": "requirements-L27"
+    },
+    {
+      "ref": "requirements-L8"
+    },
+    {
+      "ref": "root-component"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "root-component",
+      "description": "Split-compute 4WD green-line AGV: Raspberry Pi 4 OpenCV vision + Arduino Uno fail-safe controller",
+      "licenses": [
+        {
+          "license": {
+            "acknowledgement": "declared",
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "agv-split-compute-controller",
+      "type": "application",
+      "version": "1.1.0"
+    },
+    "properties": [
+      {
+        "name": "cdx:reproducible",
+        "value": "true"
+      }
+    ],
+    "tools": {
+      "components": [
+        {
+          "description": "CycloneDX Software Bill of Materials (SBOM) generator for Python projects and environments",
+          "externalReferences": [
+            {
+              "type": "build-system",
+              "url": "https://github.com/CycloneDX/cyclonedx-python/actions"
+            },
+            {
+              "type": "distribution",
+              "url": "https://pypi.org/project/cyclonedx-bom/"
+            },
+            {
+              "type": "documentation",
+              "url": "https://cyclonedx-bom-tool.readthedocs.io/"
+            },
+            {
+              "type": "issue-tracker",
+              "url": "https://github.com/CycloneDX/cyclonedx-python/issues"
+            },
+            {
+              "type": "license",
+              "url": "https://github.com/CycloneDX/cyclonedx-python/blob/main/LICENSE"
+            },
+            {
+              "type": "release-notes",
+              "url": "https://github.com/CycloneDX/cyclonedx-python/blob/main/CHANGELOG.md"
+            },
+            {
+              "type": "vcs",
+              "url": "https://github.com/CycloneDX/cyclonedx-python/"
+            },
+            {
+              "type": "website",
+              "url": "https://github.com/CycloneDX/cyclonedx-python/#readme"
+            }
+          ],
+          "group": "CycloneDX",
+          "licenses": [
+            {
+              "license": {
+                "acknowledgement": "declared",
+                "id": "Apache-2.0"
+              }
+            }
+          ],
+          "name": "cyclonedx-py",
+          "type": "application",
+          "version": "9.0.2"
+        },
+        {
+          "description": "Python library for CycloneDX",
+          "externalReferences": [
+            {
+              "type": "build-system",
+              "url": "https://github.com/CycloneDX/cyclonedx-python-lib/actions"
+            },
+            {
+              "type": "distribution",
+              "url": "https://pypi.org/project/cyclonedx-python-lib/"
+            },
+            {
+              "type": "documentation",
+              "url": "https://cyclonedx-python-library.readthedocs.io/"
+            },
+            {
+              "type": "issue-tracker",
+              "url": "https://github.com/CycloneDX/cyclonedx-python-lib/issues"
+            },
+            {
+              "type": "license",
+              "url": "https://github.com/CycloneDX/cyclonedx-python-lib/blob/main/LICENSE"
+            },
+            {
+              "type": "release-notes",
+              "url": "https://github.com/CycloneDX/cyclonedx-python-lib/blob/main/CHANGELOG.md"
+            },
+            {
+              "type": "vcs",
+              "url": "https://github.com/CycloneDX/cyclonedx-python-lib"
+            },
+            {
+              "type": "website",
+              "url": "https://github.com/CycloneDX/cyclonedx-python-lib/#readme"
+            }
+          ],
+          "group": "CycloneDX",
+          "licenses": [
+            {
+              "license": {
+                "acknowledgement": "declared",
+                "id": "Apache-2.0"
+              }
+            }
+          ],
+          "name": "cyclonedx-python-lib",
+          "type": "library",
+          "version": "11.14.0"
+        }
+      ]
+    }
+  },
+  "version": 1,
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6"
+}

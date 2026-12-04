@@ -2,6 +2,8 @@
 
 This architecture splits high-bandwidth computer vision (**Raspberry Pi 4**) from deterministic real-time motor safety (**Arduino Uno**) over a `115200`-baud USB serial link.
 
+![Split-Compute 4WD Green-Line AGV Sense-Think-Act Architecture](images/architecture.svg)
+
 ```mermaid
 flowchart LR
   subgraph SENSE["1. SENSE"]

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 340" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">Split-Compute 4WD Green-Line AGV Architecture</title>
+  <desc id="archDesc">Sense-Think-Act hardware and software architecture splitting OpenCV vision on Raspberry Pi 4 from deterministic ultrasonic fault latches and PWM control on Arduino Uno.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22c55e"/>
+    </marker>
+  </defs>
+  <rect width="980" height="340" rx="14" fill="#070b12"/>
+  <rect x="20" y="20" width="230" height="300" rx="12" fill="#0f1724" stroke="#1e293b" stroke-width="2"/>
+  <text x="40" y="50" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="13" font-weight="700">1. SENSE</text>
+  <rect x="36" y="72" width="198" height="92" rx="8" fill="#0b111c" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="48" y="96" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Logitech C270 Webcam</text>
+  <text x="48" y="118" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">320x240 (opt 640x480) @ 30 FPS</text>
+  <text x="48" y="138" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">BUFFERSIZE=1 | YUYV / MJPG</text>
+  <text x="48" y="155" fill="#4ade80" font-family="system-ui,sans-serif" font-size="11">v4l2-ctl exposure lock</text>
+  <rect x="36" y="186" width="198" height="114" rx="8" fill="#0b111c" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="48" y="210" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="700">HC-SR04 Ultrasonic</text>
+  <text x="48" y="232" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">TRIG D12 | ECHO D11 (PCINT3)</text>
+  <text x="48" y="252" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">60 ms non-blocking millis()</text>
+  <text x="48" y="272" fill="#fbbf24" font-family="system-ui,sans-serif" font-size="11">Missing echo -&gt; -1 fail-safe</text>
+  <text x="48" y="290" fill="#f87171" font-family="system-ui,sans-serif" font-size="11">&lt; 20 cm (2 hits) -&gt; Latch STOP</text>
+
+  <rect x="275" y="20" width="430" height="300" rx="12" fill="#0f1724" stroke="#1e293b" stroke-width="2"/>
+  <text x="295" y="50" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="13" font-weight="700">2. THINK (SPLIT COMPUTE)</text>
+  <rect x="295" y="70" width="390" height="106" rx="8" fill="#0b111c" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="312" y="94" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Raspberry Pi 4 (5V Isolated Rail)</text>
+  <text x="312" y="116" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">VisionTracker: ROI y=90..240 HSV + Dual-Band (0.6 near / 0.4 far)</text>
+  <text x="312" y="136" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">decide(): P / opt-in PID, Curve &amp; Approach Slowdown, Median Sonar</text>
+  <text x="312" y="156" fill="#4ade80" font-family="system-ui,sans-serif" font-size="11">Read-only HTTP/HTTPS HUD (:8080, header auth, rate limit)</text>
+
+  <rect x="295" y="204" width="390" height="96" rx="8" fill="#0b111c" stroke="#f87171" stroke-width="1.5"/>
+  <text x="312" y="228" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Arduino Uno Safety Slave (115200 baud)</text>
+  <text x="312" y="250" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">safety_controller.{h,cpp}: P / M,L,R,ms / S / E / R / D</text>
+  <text x="312" y="270" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">500 ms pulse watchdog | 48-byte rx overflow guard</text>
+  <text x="312" y="288" fill="#f87171" font-family="system-ui,sans-serif" font-size="11">Latched Faults (OBSTACLE/SENSOR/ESTOP) require explicit R</text>
+
+  <rect x="730" y="20" width="230" height="300" rx="12" fill="#0f1724" stroke="#1e293b" stroke-width="2"/>
+  <text x="750" y="50" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="13" font-weight="700">3. ACT</text>
+  <rect x="746" y="78" width="198" height="110" rx="8" fill="#0b111c" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="758" y="102" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="700">L298N Dual H-Bridge</text>
+  <text x="758" y="124" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">ENA=D5, IN1..4=D7..D10, ENB=D6</text>
+  <text x="758" y="144" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">3S 18650 (11.1-12.6 V Motor Rail)</text>
+  <text x="758" y="164" fill="#fbbf24" font-family="system-ui,sans-serif" font-size="11">Common GND | Clamped +-175 PWM</text>
+  <rect x="746" y="210" width="198" height="90" rx="8" fill="#0b111c" stroke="#22c55e" stroke-width="1.5"/>
+  <text x="758" y="234" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="14" font-weight="700">4x 6V BO Motors</text>
+  <text x="758" y="256" fill="#a6b6cc" font-family="system-ui,sans-serif" font-size="12">Left bank (OUT1/2) + Right (OUT3/4)</text>
+  <text x="758" y="276" fill="#4ade80" font-family="system-ui,sans-serif" font-size="11">Skid-steer MIN=130 MAX=175</text>
+
+  <line x1="234" y1="118" x2="293" y2="118" stroke="#22c55e" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="234" y1="248" x2="293" y2="248" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="485" y1="176" x2="485" y2="202" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="510" y1="204" x2="510" y2="178" stroke="#22c55e" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="685" y1="250" x2="744" y2="132" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="845" y1="188" x2="845" y2="208" stroke="#22c55e" stroke-width="2" marker-end="url(#arrowGreen)"/>
+</svg>
