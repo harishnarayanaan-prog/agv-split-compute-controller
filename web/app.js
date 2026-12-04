@@ -339,12 +339,20 @@ function initBrowserSimulator() {
   const curveEl = /** @type {HTMLInputElement | null} */ (document.getElementById("tapeCurve"));
   const distEl = /** @type {HTMLInputElement | null} */ (document.getElementById("obstacleDist"));
   const presentEl = /** @type {HTMLInputElement | null} */ (document.getElementById("tapePresent"));
-  const curveSlowEl = /** @type {HTMLInputElement | null} */ (document.getElementById("curveSlowdownToggle"));
-  const approachSlowEl = /** @type {HTMLInputElement | null} */ (document.getElementById("approachSlowdownToggle"));
+  const curveSlowEl = /** @type {HTMLInputElement | null} */ (
+    document.getElementById("curveSlowdownToggle")
+  );
+  const approachSlowEl = /** @type {HTMLInputElement | null} */ (
+    document.getElementById("approachSlowdownToggle")
+  );
   const autoBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("autoDemoBtn"));
   const webcamBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("webcamBtn"));
-  const resetFaultBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("resetFaultBtn"));
-  const webcamVideo = /** @type {HTMLVideoElement | null} */ (document.getElementById("webcamFeed"));
+  const resetFaultBtn = /** @type {HTMLButtonElement | null} */ (
+    document.getElementById("resetFaultBtn")
+  );
+  const webcamVideo = /** @type {HTMLVideoElement | null} */ (
+    document.getElementById("webcamFeed")
+  );
 
   const offsetOut = document.getElementById("offsetReadout");
   const curveOut = document.getElementById("curveReadout");
@@ -359,7 +367,17 @@ function initBrowserSimulator() {
   const simSerial = document.getElementById("simSerial");
   const simPwm = document.getElementById("simPwm");
   const canvas = /** @type {HTMLCanvasElement | null} */ (document.getElementById("hudCanvas"));
-  if (!canvas || !offsetEl || !curveEl || !distEl || !presentEl || !autoBtn || !webcamBtn || !resetFaultBtn || !webcamVideo) {
+  if (
+    !canvas ||
+    !offsetEl ||
+    !curveEl ||
+    !distEl ||
+    !presentEl ||
+    !autoBtn ||
+    !webcamBtn ||
+    !resetFaultBtn ||
+    !webcamVideo
+  ) {
     return;
   }
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -421,7 +439,11 @@ function initBrowserSimulator() {
     ctx.fillStyle = out.cls === "danger" ? "#f87171" : out.cls === "warn" ? "#fbbf24" : "#4ade80";
     ctx.fillText(out.status.slice(0, 44), 8, 16);
     ctx.fillStyle = "#fde047";
-    ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px curv=${Math.round(curvaturePx)}px d=${dist}cm`, 8, h - 8);
+    ctx.fillText(
+      `err=${err >= 0 ? "+" : ""}${Math.round(err)}px curv=${Math.round(curvaturePx)}px d=${dist}cm`,
+      8,
+      h - 8
+    );
 
     if (simErr) simErr.textContent = `${err >= 0 ? "+" : ""}${err.toFixed(1)} px`;
     if (simCurv) simCurv.textContent = `${curvaturePx >= 0 ? "+" : ""}${curvaturePx.toFixed(1)} px`;
@@ -458,7 +480,9 @@ function initBrowserSimulator() {
 
     const nearCx = w / 2 + nearOff;
     const farCx = Math.max(20, Math.min(w - 20, nearCx + curve));
-    const err = visible ? CONSTANTS.nearWeight * (nearCx - w / 2) + CONSTANTS.farWeight * (farCx - w / 2) : 0;
+    const err = visible
+      ? CONSTANTS.nearWeight * (nearCx - w / 2) + CONSTANTS.farWeight * (farCx - w / 2)
+      : 0;
     const curv = visible ? farCx - nearCx : 0;
 
     ctx.fillStyle = "#d9dde2";
@@ -523,17 +547,18 @@ function initBrowserSimulator() {
       let conf = 0;
       let curv = 0;
       if (totalGreen >= CONSTANTS.minPixels) {
-        let [near, nearArea] = bandCx(bin, CONSTANTS.nearTop, CONSTANTS.nearBot);
-        let [far, farArea] = bandCx(bin, CONSTANTS.farTop, CONSTANTS.farBot);
-        if (near !== null || far !== null) {
-          const both = near !== null && far !== null;
-          if (both) curv = /** @type {number} */ (far) - /** @type {number} */ (near);
-          if (near === null) near = far;
-          if (far === null) far = near;
-          err =
-            CONSTANTS.nearWeight * (/** @type {number} */ (near) - w / 2) +
-            CONSTANTS.farWeight * (/** @type {number} */ (far) - w / 2);
-          conf = Math.min(1.0, ((nearArea + farArea) / Math.max(1, totalGreen)) * (both ? 1.0 : 0.65));
+        const [nearRaw, nearArea] = bandCx(bin, CONSTANTS.nearTop, CONSTANTS.nearBot);
+        const [farRaw, farArea] = bandCx(bin, CONSTANTS.farTop, CONSTANTS.farBot);
+        if (nearRaw !== null || farRaw !== null) {
+          const both = nearRaw !== null && farRaw !== null;
+          if (both) curv = /** @type {number} */ (farRaw) - /** @type {number} */ (nearRaw);
+          const near = nearRaw === null ? /** @type {number} */ (farRaw) : nearRaw;
+          const far = farRaw === null ? /** @type {number} */ (nearRaw) : farRaw;
+          err = CONSTANTS.nearWeight * (near - w / 2) + CONSTANTS.farWeight * (far - w / 2);
+          conf = Math.min(
+            1.0,
+            ((nearArea + farArea) / Math.max(1, totalGreen)) * (both ? 1.0 : 0.65)
+          );
           found = true;
         }
       }
@@ -650,6 +675,15 @@ function initBrowserSimulator() {
       distEl.value = String(tick % 12 > 9.5 ? 14 : 85);
       requestAnimationFrame(updateSyntheticSim);
     }, 50);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = /** @type {HTMLElement | null} */ (event.target);
+    if (target && (target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (event.key === "r" || event.key === "R") {
+      resetFaultBtn.click();
+    }
   });
 
   document.addEventListener("visibilitychange", () => {

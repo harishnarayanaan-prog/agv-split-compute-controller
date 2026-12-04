@@ -7,6 +7,7 @@
   --muted: #a6b6cc;
   --accent: #22c55e;
   --accent-hi: #4ade80;
+  --btn-solid-ink: #03140a;
   --sky: #38bdf8;
   --warn: #fbbf24;
   --danger: #f87171;
@@ -22,6 +23,7 @@
     --muted: #334155;
     --accent: #15803d;
     --accent-hi: #166534;
+    --btn-solid-ink: #ffffff;
     --sky: #0369a1;
     --warn: #b45309;
     --danger: #b91c1c;
@@ -46,8 +48,14 @@ html {
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  background: radial-gradient(circle at 85% 0%, rgba(34, 197, 94, 0.12), transparent 42%), var(--bg);
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  background:
+    radial-gradient(circle at 85% 0%, rgba(34, 197, 94, 0.12), transparent 42%), var(--bg);
   color: var(--text);
   line-height: 1.55;
 }
@@ -79,7 +87,7 @@ a:hover {
   left: -9999px;
   top: 0;
   background: var(--accent);
-  color: #03140a;
+  color: var(--btn-solid-ink);
   font-weight: 700;
   padding: 0.6rem 1rem;
   border-radius: 6px;
@@ -184,7 +192,7 @@ a:hover {
 
 .btn-solid {
   background: var(--accent);
-  color: #03140a !important;
+  color: var(--btn-solid-ink) !important;
   border: 1px solid var(--accent);
 }
 
@@ -596,4 +604,80 @@ h3 {
   gap: 0.75rem;
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+.kbd-hint {
+  margin: 0 0 1rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+kbd {
+  display: inline-block;
+  padding: 0.08rem 0.42rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.82em;
+  font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  .wrap {
+    width: min(100%, calc(100vw - 1.5rem));
+  }
+
+  .stat-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .telemetry-panel > div {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+  }
+
+  .telemetry-panel strong,
+  .telemetry-panel code {
+    overflow-wrap: anywhere;
+  }
+
+  .hero-actions a,
+  .btn-row button,
+  .preset-strip button {
+    flex: 1 1 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  body {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .surface,
+  .stat-box,
+  .telemetry-panel,
+  .meter,
+  .chip-btn,
+  .btn-ghost,
+  .cta-link,
+  kbd {
+    background: Canvas;
+    color: CanvasText;
+    border: 2px solid CanvasText;
+  }
+
+  .btn-solid,
+  .meter-bar {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid ButtonText;
+    forced-color-adjust: none;
+  }
+
+  :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
 }

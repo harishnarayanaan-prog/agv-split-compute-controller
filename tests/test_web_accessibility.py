@@ -89,6 +89,8 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         self.assertIn(":focus-visible", css)
         self.assertIn("prefers-reduced-motion", css)
         self.assertIn("prefers-color-scheme: light", css)
+        self.assertIn("forced-colors: active", css)
+        self.assertIn("max-width: 480px", css)
         self.assertIn("min-height: 44px", css)
 
         vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
@@ -113,6 +115,7 @@ class WebAccessibilityAndSecurityTests(unittest.TestCase):
         html_raw = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("style=", html_raw)
         self.assertEqual(re.findall(r'<script\s+src="([^"]+)"', html_raw), ["app.js"])
+        self.assertIn("Interactive HUD canvas requires JavaScript", html_raw)
 
         ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("permissions:", ci_yml)

@@ -1,0 +1,20 @@
+{
+  "name": "agv-split-compute-controller-web",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Web simulator linting, native JS unit tests, Playwright E2E, and axe-core accessibility checks",
+  "scripts": {
+    "lint": "eslint web/app.js eslint.config.mjs tests/js/app.test.mjs tests/e2e/simulator.spec.mjs",
+    "format:check": "prettier --check web/app.js web/index.html web/styles.css web/robot_constants.json tests/js/app.test.mjs tests/e2e/simulator.spec.mjs",
+    "format": "prettier --write web/app.js web/index.html web/styles.css web/robot_constants.json tests/js/app.test.mjs tests/e2e/simulator.spec.mjs",
+    "test:js": "node --test tests/js/app.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@eslint/js": "^9.22.0",
+    "@playwright/test": "^1.51.1",
+    "eslint": "^9.22.0",
+    "prettier": "^3.5.3"
+  }
+}
