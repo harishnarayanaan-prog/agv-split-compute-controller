@@ -21,6 +21,7 @@ data/
 .ruff_cache/
 .coverage
 coverage.xml
+coverage.json
 htmlcov/
 *.egg-info/
 build/

@@ -64,3 +64,7 @@ warn_unused_ignores = true
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = ["B101", "B104"]
+
+[tool.mutmut]
+paths_to_mutate = ["pi/robot/control.py", "pi/robot/decision.py"]
+pytest_add_cli_args_test_selection = ["tests/test_decision.py"]

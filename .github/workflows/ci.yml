@@ -42,29 +42,48 @@ jobs:
           cache-dependency-path: |
             pi/requirements.txt
             pi/requirements-dev.txt
-      - name: Install dependencies
+      - name: Install hash-pinned runtime and dev dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r pi/requirements.txt -r pi/requirements-dev.txt
-      - name: Shell, Node syntax, and CLI smoke checks
+          pip install --require-hashes -r pi/requirements.txt
+          pip install -r pi/requirements-dev.txt
+      - name: Shell, link integrity, and CLI smoke checks
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
           bash -n pi/cam_setup.sh scripts/bench_pi.sh
           shellcheck pi/cam_setup.sh scripts/bench_pi.sh
-          node --check web/app.js
+          python tools/check_links.py
           python -m py_compile pi/green_go.py tests/benchmark.py tests/generate_golden.py
           python pi/green_go.py --help
-      - name: Lint, format, type-check, dead-code, security, and audit
+      - name: Lint, format, type-check, dead-code, SBOM, security, and audit
         run: |
           ruff check pi tests tools
           ruff format --check pi tests tools
-          mypy pi
-          bandit -r pi -c pyproject.toml
+          mypy pi tools
+          bandit -r pi tools -c pyproject.toml
           vulture pi tools --min-confidence 80
-          pip-audit -r pi/requirements.txt --strict
+          cyclonedx-py requirements --pyproject pyproject.toml --output-reproducible --of JSON -o /tmp/sbom.cdx.json pi/requirements.txt
+          pip-audit -r pi/requirements.txt --strict --disable-pip
       - name: Run pytest with >= 95% branch coverage gate and fixture verification
         run: |
           python -m pytest tests --cov=pi/robot --cov-report=term-missing -v
           python tests/generate_golden.py
       - name: Run synthetic algorithm benchmark
         run: python tests/benchmark.py --iterations 200
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install web test & accessibility dependencies
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Run Prettier, ESLint, native JS unit tests, and Playwright axe E2E
+        run: |
+          npm run format:check
+          npm run lint
+          npm run test:js
+          npm run test:e2e
