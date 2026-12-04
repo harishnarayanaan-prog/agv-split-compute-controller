@@ -1,74 +1,152 @@
+// @ts-check
 "use strict";
 
-// Client-side simulator mirroring pi/robot/vision.py, decision.py, and robot_slave.ino
-const offsetEl = document.getElementById("tapeOffset");
-const curveEl = document.getElementById("tapeCurve");
-const distEl = document.getElementById("obstacleDist");
-const presentEl = document.getElementById("tapePresent");
-const curveSlowEl = document.getElementById("curveSlowdownToggle");
-const approachSlowEl = document.getElementById("approachSlowdownToggle");
-const autoBtn = document.getElementById("autoDemoBtn");
-const webcamBtn = document.getElementById("webcamBtn");
-const resetFaultBtn = document.getElementById("resetFaultBtn");
-const webcamVideo = document.getElementById("webcamFeed");
+/**
+ * Shared simulator constants synchronized with pi/robot/config.py (RobotConfig).
+ * @typedef {Object} RobotConstants
+ * @property {number} width
+ * @property {number} height
+ * @property {number} nearTop
+ * @property {number} nearBot
+ * @property {number} farTop
+ * @property {number} farBot
+ * @property {number} nearWeight
+ * @property {number} farWeight
+ * @property {number} minPixels
+ * @property {number} bandMinArea
+ * @property {number} outTolPx
+ * @property {number} inTolPx
+ * @property {number} forwardPwm
+ * @property {number} maxPwm
+ * @property {number} minPwm
+ * @property {number} pivotPwm
+ * @property {number} maxPwmStep
+ * @property {number} steerGain
+ * @property {number} stopCm
+ * @property {number} approachSlowdownCm
+ * @property {number} curvatureThresholdPx
+ * @property {number} curveSlowdownFactor
+ * @property {number} minApproachScale
+ * @property {number} cmdMs
+ * @property {[number, number, number]} greenLo
+ * @property {[number, number, number]} greenHi
+ */
 
-const offsetOut = document.getElementById("offsetReadout");
-const curveOut = document.getElementById("curveReadout");
-const distOut = document.getElementById("distReadout");
+/**
+ * Mutable state snapshot tracked across simulator frames.
+ * @typedef {Object} SimState
+ * @property {"GO" | "RECENTRE"} fsmMode
+ * @property {"OK" | "FAULT_OBSTACLE"} latchedFault
+ * @property {number} prevL
+ * @property {number} prevR
+ */
 
-const simErr = document.getElementById("simErr");
-const simCurv = document.getElementById("simCurv");
-const simConf = document.getElementById("simConf");
-const simState = document.getElementById("simState");
-const simReason = document.getElementById("simReason");
-const simFault = document.getElementById("simFault");
-const simSerial = document.getElementById("simSerial");
-const simPwm = document.getElementById("simPwm");
+/**
+ * Decision result returned by evaluateDecision.
+ * @typedef {Object} DecisionOutput
+ * @property {number} left
+ * @property {number} right
+ * @property {string} status
+ * @property {string} reason
+ * @property {string} serial
+ * @property {"ok" | "warn" | "danger"} cls
+ */
 
-const canvas = document.getElementById("hudCanvas");
-const ctx = canvas.getContext("2d", { willReadFrequently: true });
+/** @type {RobotConstants} */
+const DEFAULT_CONSTANTS =
+  typeof require === "function" && typeof module !== "undefined"
+    ? require("./robot_constants.json")
+    : {
+        width: 320,
+        height: 240,
+        nearTop: 170,
+        nearBot: 240,
+        farTop: 90,
+        farBot: 170,
+        nearWeight: 0.6,
+        farWeight: 0.4,
+        minPixels: 300,
+        bandMinArea: 80,
+        outTolPx: 30,
+        inTolPx: 15,
+        forwardPwm: 150,
+        maxPwm: 175,
+        minPwm: 130,
+        pivotPwm: 135,
+        maxPwmStep: 40,
+        steerGain: 0.28,
+        stopCm: 20,
+        approachSlowdownCm: 60,
+        curvatureThresholdPx: 18,
+        curveSlowdownFactor: 0.78,
+        minApproachScale: 0.35,
+        cmdMs: 200,
+        greenLo: [35, 55, 45],
+        greenHi: [95, 255, 255],
+      };
 
-const W = 320;
-const H = 240;
-const NEAR_TOP = 170;
-const NEAR_BOT = 240;
-const FAR_TOP = 90;
-const FAR_BOT = 170;
-const MIN_PIXELS = 300;
-const BAND_MIN = 80;
-const OUT_TOL = 30;
-const IN_TOL = 15;
-const FORWARD_PWM = 150;
-const MAX_PWM = 175;
-const MIN_PWM = 130;
-const PIVOT_PWM = 135;
-const STEER_GAIN = 0.28;
-const STOP_CM = 20;
+/** @type {RobotConstants} */
+const CONSTANTS = Object.assign({}, DEFAULT_CONSTANTS);
 
-let webcamStream = null;
-let webcamRaf = null;
-let webcamMaskImg = null;
-let sweepTimer = null;
-let fsmMode = "GO";
-let latchedFault = "OK";
-let prevL = 0;
-let prevR = 0;
-
-function clampPwm(v) {
-  const iv = Math.max(-MAX_PWM, Math.min(MAX_PWM, Math.round(v)));
-  if (iv === 0) return 0;
-  return Math.abs(iv) >= MIN_PWM ? iv : (iv > 0 ? MIN_PWM : -MIN_PWM);
+/**
+ * Create an initialized simulator state machine snapshot.
+ * @returns {SimState}
+ */
+function createSimState() {
+  return {
+    fsmMode: "GO",
+    latchedFault: "OK",
+    prevL: 0,
+    prevR: 0,
+  };
 }
 
-function rampPwm(prev, target, maxStep = 40) {
+/**
+ * Clamp target PWM to [-maxPwm, maxPwm] and apply minPwm deadzone.
+ * Mirrors pi/robot/control.py clamp_pwm().
+ * @param {number} value
+ * @param {number} [minPwm]
+ * @param {number} [maxPwm]
+ * @returns {number}
+ */
+function clampPwm(value, minPwm = CONSTANTS.minPwm, maxPwm = CONSTANTS.maxPwm) {
+  const iv = Math.max(-maxPwm, Math.min(maxPwm, Math.round(value)));
+  if (iv === 0) return 0;
+  return Math.abs(iv) >= minPwm ? iv : iv > 0 ? minPwm : -minPwm;
+}
+
+/**
+ * Enforce PWM slew rate and force zero-crossing before reversing motor direction.
+ * Mirrors pi/robot/control.py ramp_pwm().
+ * @param {number} prev
+ * @param {number} target
+ * @param {number} [maxStep]
+ * @param {number} [minPwm]
+ * @param {number} [maxPwm]
+ * @returns {number}
+ */
+function rampPwm(
+  prev,
+  target,
+  maxStep = CONSTANTS.maxPwmStep,
+  minPwm = CONSTANTS.minPwm,
+  maxPwm = CONSTANTS.maxPwm
+) {
   const tInt = Math.round(target);
   if (tInt === 0) return 0;
-  if (prev !== 0 && (prev > 0) !== (tInt > 0)) return 0;
+  if (prev !== 0 && prev > 0 !== tInt > 0) return 0;
   const delta = tInt - prev;
-  if (Math.abs(delta) <= maxStep) return clampPwm(tInt);
-  return clampPwm(prev + (delta > 0 ? maxStep : -maxStep));
+  if (Math.abs(delta) <= maxStep) return clampPwm(tInt, minPwm, maxPwm);
+  return clampPwm(prev + (delta > 0 ? maxStep : -maxStep), minPwm, maxPwm);
 }
 
+/**
+ * Convert sRGB bytes [0..255] to OpenCV HSV scale (H: 0..179, S: 0..255, V: 0..255).
+ * @param {number} r
+ * @param {number} g
+ * @param {number} b
+ * @returns {[number, number, number]}
+ */
 function rgbToOpenCvHsv(r, g, b) {
   const rf = r / 255;
   const gf = g / 255;
@@ -87,19 +165,27 @@ function rgbToOpenCvHsv(r, g, b) {
   return [h / 2, s, max * 255];
 }
 
+/**
+ * Estimate dominant green tape x-centroid in mask[top:bot].
+ * @param {Uint8Array} mask
+ * @param {number} top
+ * @param {number} bot
+ * @returns {[number | null, number]}
+ */
 function bandCx(mask, top, bot) {
+  const w = CONSTANTS.width;
   let nz = 0;
-  const colSums = new Uint16Array(W);
+  const colSums = new Uint16Array(w);
   for (let y = top; y < bot; y++) {
-    const rowOff = y * W;
-    for (let x = 0; x < W; x++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
       if (mask[rowOff + x]) {
         nz++;
         colSums[x]++;
       }
     }
   }
-  if (nz < BAND_MIN) return [null, 0];
+  if (nz < CONSTANTS.bandMinArea) return [null, 0];
   const thresh = (bot - top) * 0.25;
   let bestStart = -1;
   let bestEnd = -1;
@@ -107,8 +193,8 @@ function bandCx(mask, top, bot) {
   let curStart = -1;
   let curScore = 0;
 
-  for (let x = 0; x <= W; x++) {
-    if (x < W && colSums[x] > thresh) {
+  for (let x = 0; x <= w; x++) {
+    if (x < w && colSums[x] > thresh) {
       if (curStart === -1) curStart = x;
       curScore += colSums[x];
     } else if (curStart !== -1) {
@@ -125,347 +211,468 @@ function bandCx(mask, top, bot) {
   return [(bestStart + bestEnd) / 2, bestScore];
 }
 
-function evaluateDecision(found, err, dist, conf, curvaturePx) {
-  if (dist < STOP_CM) latchedFault = "FAULT_OBSTACLE";
+/**
+ * Pure simulator decision & actuation step synchronized with pi/robot/decision.py.
+ * @param {SimState} state
+ * @param {boolean} found
+ * @param {number} err
+ * @param {number} dist
+ * @param {number} conf
+ * @param {number} curvaturePx
+ * @param {{ approachSlowdown?: boolean, curveSlowdown?: boolean }} [opts]
+ * @returns {DecisionOutput}
+ */
+function evaluateDecision(state, found, err, dist, conf, curvaturePx, opts = {}) {
+  const approachOn = Boolean(opts.approachSlowdown);
+  const curveOn = Boolean(opts.curveSlowdown);
 
-  if (latchedFault !== "OK") {
-    fsmMode = "GO";
-    prevL = 0;
-    prevR = 0;
+  if (dist < CONSTANTS.stopCm) state.latchedFault = "FAULT_OBSTACLE";
+
+  if (state.latchedFault !== "OK") {
+    state.fsmMode = "GO";
+    state.prevL = 0;
+    state.prevR = 0;
     return {
-      status: `LATCHED ${latchedFault} - RESET (R) REQUIRED`,
-      reason: `STOP: ultrasonic ${dist} cm < ${STOP_CM} cm (latched)`,
-      serial: `ERR,LATCHED,${latchedFault}`,
+      left: 0,
+      right: 0,
+      status: `LATCHED ${state.latchedFault} - RESET (R) REQUIRED`,
+      reason: `STOP: ultrasonic ${dist} cm < ${CONSTANTS.stopCm} cm (latched)`,
+      serial: `ERR,LATCHED,${state.latchedFault}`,
       cls: "danger",
     };
   }
   if (!found) {
-    fsmMode = "GO";
-    prevL = 0;
-    prevR = 0;
+    state.fsmMode = "GO";
+    state.prevL = 0;
+    state.prevR = 0;
     return {
+      left: 0,
+      right: 0,
       status: "NO GREEN - STOPPED",
       reason: "STOP: green tape not detected",
       serial: "S",
       cls: "danger",
     };
   }
-  if (fsmMode === "GO") {
-    if (Math.abs(err) > OUT_TOL) {
-      fsmMode = "RECENTRE";
-      prevL = 0;
-      prevR = 0;
+  if (state.fsmMode === "GO") {
+    if (Math.abs(err) > CONSTANTS.outTolPx) {
+      state.fsmMode = "RECENTRE";
+      state.prevL = 0;
+      state.prevR = 0;
       return {
+        left: 0,
+        right: 0,
         status: `OFF CENTRE error=${err >= 0 ? "+" : ""}${Math.round(err)} - STOP`,
-        reason: `RECENTRE: |error| ${Math.abs(Math.round(err))} px > ${OUT_TOL} px`,
+        reason: `RECENTRE: |error| ${Math.abs(Math.round(err))} px > ${CONSTANTS.outTolPx} px`,
         serial: "S",
         cls: "warn",
       };
     }
-    let targetFwd = FORWARD_PWM;
+
+    const corr = CONSTANTS.steerGain * err;
+    let rawL = CONSTANTS.forwardPwm + corr;
+    let rawR = CONSTANTS.forwardPwm - corr;
+    let scale = 1.0;
+    /** @type {string[]} */
     const notes = [];
-    if (approachSlowEl.checked && dist >= STOP_CM && dist < 60) {
-      const scale = (dist - STOP_CM) / (60 - STOP_CM);
-      const appFwd = MIN_PWM + scale * (FORWARD_PWM - MIN_PWM);
-      if (appFwd < targetFwd) {
-        targetFwd = appFwd;
-        notes.push(`obstacle ${dist} cm`);
-      }
+
+    if (approachOn && dist >= CONSTANTS.stopCm && dist < CONSTANTS.approachSlowdownCm) {
+      const span = CONSTANTS.approachSlowdownCm - CONSTANTS.stopCm;
+      const appScale = Math.max(CONSTANTS.minApproachScale, (dist - CONSTANTS.stopCm) / span);
+      scale = Math.min(scale, appScale);
+      notes.push(`approach=${dist}cm`);
     }
-    if (curveSlowEl.checked && Math.abs(curvaturePx) > 18) {
-      const trim = Math.min(FORWARD_PWM - MIN_PWM, (Math.abs(curvaturePx) - 18) * 0.65);
-      const curvFwd = FORWARD_PWM - trim;
-      if (curvFwd < targetFwd) {
-        targetFwd = curvFwd;
-        notes.push(`bend ${curvaturePx >= 0 ? "+" : ""}${Math.round(curvaturePx)} px ahead`);
-      }
+    if (curveOn && Math.abs(curvaturePx) > CONSTANTS.curvatureThresholdPx) {
+      scale = Math.min(scale, CONSTANTS.curveSlowdownFactor);
+      notes.push(`curve=${curvaturePx >= 0 ? "+" : ""}${Math.round(curvaturePx)}px`);
     }
-    const corr = STEER_GAIN * err;
-    prevL = rampPwm(prevL, targetFwd + corr);
-    prevR = rampPwm(prevR, targetFwd - corr);
+    if (scale < 1.0) {
+      rawL *= scale;
+      rawR *= scale;
+    }
+
+    state.prevL = rampPwm(state.prevL, rawL);
+    state.prevR = rampPwm(state.prevR, rawR);
     return {
+      left: state.prevL,
+      right: state.prevR,
       status: `ON TAPE - FORWARD error=${err >= 0 ? "+" : ""}${Math.round(err)}`,
       reason:
-        targetFwd < FORWARD_PWM
-          ? `SLOWDOWN (${notes.join(", ")}): ${Math.round(targetFwd)} PWM`
+        notes.length > 0
+          ? `SLOWDOWN (${notes.join(", ")}): scale=${scale.toFixed(2)}`
           : `FOLLOW: error ${err >= 0 ? "+" : ""}${Math.round(err)} px (conf ${conf.toFixed(2)})`,
-      serial: `M,${prevL},${prevR},200`,
+      serial: `M,${state.prevL},${state.prevR},${CONSTANTS.cmdMs}`,
       cls: "ok",
     };
   }
 
-  if (Math.abs(err) <= IN_TOL) {
-    fsmMode = "GO";
-    const corr = STEER_GAIN * err;
-    prevL = rampPwm(prevL, FORWARD_PWM + corr);
-    prevR = rampPwm(prevR, FORWARD_PWM - corr);
+  if (Math.abs(err) <= CONSTANTS.inTolPx) {
+    state.fsmMode = "GO";
     return {
+      left: state.prevL,
+      right: state.prevR,
       status: `CENTRED error=${err >= 0 ? "+" : ""}${Math.round(err)} - RESUMING`,
-      reason: `RESUME: error ${err >= 0 ? "+" : ""}${Math.round(err)} px <= ${IN_TOL} px`,
-      serial: `M,${prevL},${prevR},200`,
+      reason: `RESUMING: error ${err >= 0 ? "+" : ""}${Math.round(err)} px <= ${CONSTANTS.inTolPx} px`,
+      serial: "S",
       cls: "ok",
     };
   }
-  const d = err > 0 ? 1 : -1;
+  const dir = err > 0 ? 1 : -1;
   const ms = Math.min(100, Math.round(35 + 0.8 * Math.abs(err)));
-  prevL = PIVOT_PWM * d;
-  prevR = -PIVOT_PWM * d;
+  state.prevL = CONSTANTS.pivotPwm * dir;
+  state.prevR = -CONSTANTS.pivotPwm * dir;
   return {
-    status: `NUDGE error=${err >= 0 ? "+" : ""}${Math.round(err)} ${d > 0 ? "right" : "left"}`,
-    reason: `RECENTRE: pivot ${d > 0 ? "right" : "left"} (${ms} ms)`,
-    serial: `M,${prevL},${prevR},${ms}`,
+    left: state.prevL,
+    right: state.prevR,
+    status: `NUDGE error=${err >= 0 ? "+" : ""}${Math.round(err)} ${dir > 0 ? "right" : "left"}`,
+    reason: `RECENTRE: pivot ${dir > 0 ? "right" : "left"} (${ms} ms)`,
+    serial: `M,${state.prevL},${state.prevR},${ms}`,
     cls: "warn",
   };
 }
 
-function renderHud(found, err, dist, conf, curvaturePx) {
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
-  ctx.lineWidth = 1;
-  [FAR_TOP, NEAR_TOP, NEAR_BOT - 1].forEach((y) => {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  });
-  ctx.strokeStyle = "rgba(250, 204, 21, 0.85)";
-  ctx.beginPath();
-  ctx.moveTo(W / 2, 0);
-  ctx.lineTo(W / 2, H);
-  ctx.stroke();
+/**
+ * Mount interactive DOM controls when running in a browser context.
+ */
+function initBrowserSimulator() {
+  const offsetEl = /** @type {HTMLInputElement | null} */ (document.getElementById("tapeOffset"));
+  const curveEl = /** @type {HTMLInputElement | null} */ (document.getElementById("tapeCurve"));
+  const distEl = /** @type {HTMLInputElement | null} */ (document.getElementById("obstacleDist"));
+  const presentEl = /** @type {HTMLInputElement | null} */ (document.getElementById("tapePresent"));
+  const curveSlowEl = /** @type {HTMLInputElement | null} */ (document.getElementById("curveSlowdownToggle"));
+  const approachSlowEl = /** @type {HTMLInputElement | null} */ (document.getElementById("approachSlowdownToggle"));
+  const autoBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("autoDemoBtn"));
+  const webcamBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("webcamBtn"));
+  const resetFaultBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById("resetFaultBtn"));
+  const webcamVideo = /** @type {HTMLVideoElement | null} */ (document.getElementById("webcamFeed"));
 
-  const out = evaluateDecision(found, err, dist, conf, curvaturePx);
+  const offsetOut = document.getElementById("offsetReadout");
+  const curveOut = document.getElementById("curveReadout");
+  const distOut = document.getElementById("distReadout");
 
-  ctx.fillStyle = "rgba(7, 11, 18, 0.82)";
-  ctx.fillRect(0, 0, W, 24);
-  ctx.fillRect(0, H - 24, W, 24);
-  ctx.font = "bold 11px monospace";
-  ctx.fillStyle = out.cls === "danger" ? "#f87171" : out.cls === "warn" ? "#fbbf24" : "#4ade80";
-  ctx.fillText(out.status.slice(0, 44), 8, 16);
-  ctx.fillStyle = "#fde047";
-  ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px curv=${Math.round(curvaturePx)}px d=${dist}cm`, 8, H - 8);
+  const simErr = document.getElementById("simErr");
+  const simCurv = document.getElementById("simCurv");
+  const simConf = document.getElementById("simConf");
+  const simState = document.getElementById("simState");
+  const simReason = document.getElementById("simReason");
+  const simFault = document.getElementById("simFault");
+  const simSerial = document.getElementById("simSerial");
+  const simPwm = document.getElementById("simPwm");
+  const canvas = /** @type {HTMLCanvasElement | null} */ (document.getElementById("hudCanvas"));
+  if (!canvas || !offsetEl || !curveEl || !distEl || !presentEl || !autoBtn || !webcamBtn || !resetFaultBtn || !webcamVideo) {
+    return;
+  }
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
 
-  simErr.textContent = `${err >= 0 ? "+" : ""}${err.toFixed(1)} px`;
-  simCurv.textContent = `${curvaturePx >= 0 ? "+" : ""}${curvaturePx.toFixed(1)} px`;
-  simConf.textContent = conf.toFixed(2);
-  simState.textContent = out.status;
-  simState.className = out.cls;
-  simReason.textContent = out.reason;
-  simFault.textContent = latchedFault === "OK" ? "OK" : latchedFault;
-  simFault.className = latchedFault === "OK" ? "ok" : "danger";
-  simSerial.textContent = out.serial;
-  simPwm.textContent = `L: ${prevL} | R: ${prevR}`;
+  const state = createSimState();
+  /** @type {MediaStream | null} */
+  let webcamStream = null;
+  /** @type {number | null} */
+  let webcamRaf = null;
+  /** @type {ImageData | null} */
+  let webcamMaskImg = null;
+  /** @type {number | null} */
+  let sweepTimer = null;
 
-  offsetEl.setAttribute("aria-valuenow", offsetEl.value);
-  curveEl.setAttribute("aria-valuenow", curveEl.value);
-  distEl.setAttribute("aria-valuenow", distEl.value);
-}
-
-function updateSyntheticSim() {
-  if (webcamStream) return;
-  const nearOff = parseInt(offsetEl.value, 10);
-  const curve = parseInt(curveEl.value, 10);
-  const dist = parseInt(distEl.value, 10);
-  const visible = presentEl.checked;
-
-  offsetOut.textContent = `${nearOff >= 0 ? "+" : ""}${nearOff} px`;
-  curveOut.textContent = `${curve >= 0 ? "+" : ""}${curve} px`;
-  distOut.textContent = `${dist} cm`;
-
-  const nearCx = W / 2 + nearOff;
-  const farCx = Math.max(20, Math.min(W - 20, nearCx + curve));
-  const err = visible ? 0.6 * (nearCx - W / 2) + 0.4 * (farCx - W / 2) : 0;
-  const curv = visible ? farCx - nearCx : 0;
-
-  ctx.fillStyle = "#d9dde2";
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "#0a0e14";
-  ctx.fillRect(W, 0, W, H);
-
-  if (visible) {
-    ctx.strokeStyle = "#22c55e";
-    ctx.lineWidth = 28;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(farCx, 0);
-    ctx.lineTo(nearCx, H);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.moveTo(W + farCx, 0);
-    ctx.lineTo(W + nearCx, H);
-    ctx.stroke();
+  if (typeof fetch === "function") {
+    fetch("robot_constants.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json) Object.assign(CONSTANTS, json);
+      })
+      .catch(() => {});
   }
 
-  renderHud(visible, err, dist, visible ? 0.98 : 0.0, curv);
-}
+  /**
+   * Draw HUD guides and update ARIA live telemetry readouts.
+   * @param {boolean} found
+   * @param {number} err
+   * @param {number} dist
+   * @param {number} conf
+   * @param {number} curvaturePx
+   */
+  function renderHud(found, err, dist, conf, curvaturePx) {
+    const w = CONSTANTS.width;
+    const h = CONSTANTS.height;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+    ctx.lineWidth = 1;
+    [CONSTANTS.farTop, CONSTANTS.nearTop, CONSTANTS.nearBot - 1].forEach((y) => {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    });
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.85)";
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0);
+    ctx.lineTo(w / 2, h);
+    ctx.stroke();
 
-function processWebcamFrame() {
-  if (!webcamStream) return;
-  if (webcamVideo.readyState >= 2) {
-    ctx.drawImage(webcamVideo, 0, 0, W, H);
-    const camImg = ctx.getImageData(0, 0, W, H);
-    const data = camImg.data;
-    if (!webcamMaskImg) webcamMaskImg = ctx.createImageData(W, H);
-    const mOut = webcamMaskImg.data;
-    const bin = new Uint8Array(W * H);
+    const out = evaluateDecision(state, found, err, dist, conf, curvaturePx, {
+      approachSlowdown: Boolean(approachSlowEl && approachSlowEl.checked),
+      curveSlowdown: Boolean(curveSlowEl && curveSlowEl.checked),
+    });
 
-    let totalGreen = 0;
-    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-      const [h, s, v] = rgbToOpenCvHsv(data[i], data[i + 1], data[i + 2]);
-      if (h >= 35 && h <= 95 && s >= 55 && v >= 45) {
-        bin[p] = 1;
-        mOut[i] = 255;
-        mOut[i + 1] = 255;
-        mOut[i + 2] = 255;
-        mOut[i + 3] = 255;
-        if (p >= FAR_TOP * W && p < NEAR_BOT * W) totalGreen++;
-      } else {
-        mOut[i] = 10;
-        mOut[i + 1] = 14;
-        mOut[i + 2] = 20;
-        mOut[i + 3] = 255;
-      }
+    ctx.fillStyle = "rgba(7, 11, 18, 0.82)";
+    ctx.fillRect(0, 0, w, 24);
+    ctx.fillRect(0, h - 24, w, 24);
+    ctx.font = "bold 11px monospace";
+    ctx.fillStyle = out.cls === "danger" ? "#f87171" : out.cls === "warn" ? "#fbbf24" : "#4ade80";
+    ctx.fillText(out.status.slice(0, 44), 8, 16);
+    ctx.fillStyle = "#fde047";
+    ctx.fillText(`err=${err >= 0 ? "+" : ""}${Math.round(err)}px curv=${Math.round(curvaturePx)}px d=${dist}cm`, 8, h - 8);
+
+    if (simErr) simErr.textContent = `${err >= 0 ? "+" : ""}${err.toFixed(1)} px`;
+    if (simCurv) simCurv.textContent = `${curvaturePx >= 0 ? "+" : ""}${curvaturePx.toFixed(1)} px`;
+    if (simConf) simConf.textContent = conf.toFixed(2);
+    if (simState) {
+      simState.textContent = out.status;
+      simState.className = out.cls;
     }
-    ctx.putImageData(webcamMaskImg, W, 0);
-
-    let found = false;
-    let err = 0;
-    let conf = 0;
-    let curv = 0;
-    if (totalGreen >= MIN_PIXELS) {
-      let [near, nearArea] = bandCx(bin, NEAR_TOP, NEAR_BOT);
-      let [far, farArea] = bandCx(bin, FAR_TOP, FAR_BOT);
-      if (near !== null || far !== null) {
-        const both = near !== null && far !== null;
-        if (both) curv = far - near;
-        if (near === null) near = far;
-        if (far === null) far = near;
-        err = 0.6 * (near - W / 2) + 0.4 * (far - W / 2);
-        conf = Math.min(1.0, ((nearArea + farArea) / Math.max(1, totalGreen)) * (both ? 1.0 : 0.65));
-        found = true;
-      }
+    if (simReason) simReason.textContent = out.reason;
+    if (simFault) {
+      simFault.textContent = state.latchedFault;
+      simFault.className = state.latchedFault === "OK" ? "ok" : "danger";
     }
+    if (simSerial) simSerial.textContent = out.serial;
+    if (simPwm) simPwm.textContent = `L: ${state.prevL} | R: ${state.prevR}`;
+
+    offsetEl.setAttribute("aria-valuenow", offsetEl.value);
+    curveEl.setAttribute("aria-valuenow", curveEl.value);
+    distEl.setAttribute("aria-valuenow", distEl.value);
+  }
+
+  function updateSyntheticSim() {
+    if (webcamStream) return;
+    const nearOff = parseInt(offsetEl.value, 10);
+    const curve = parseInt(curveEl.value, 10);
     const dist = parseInt(distEl.value, 10);
-    distOut.textContent = `${dist} cm`;
-    renderHud(found, err, dist, conf, curv);
-  }
-  webcamRaf = requestAnimationFrame(processWebcamFrame);
-}
+    const visible = presentEl.checked;
+    const w = CONSTANTS.width;
+    const h = CONSTANTS.height;
 
-function stopWebcam() {
-  if (webcamRaf) cancelAnimationFrame(webcamRaf);
-  webcamRaf = null;
-  if (webcamStream) {
-    webcamStream.getTracks().forEach((t) => t.stop());
-    webcamStream = null;
-  }
-  webcamBtn.setAttribute("aria-pressed", "false");
-  webcamBtn.textContent = "Use Laptop Webcam";
-  requestAnimationFrame(updateSyntheticSim);
-}
+    if (offsetOut) offsetOut.textContent = `${nearOff >= 0 ? "+" : ""}${nearOff} px`;
+    if (curveOut) curveOut.textContent = `${curve >= 0 ? "+" : ""}${curve} px`;
+    if (distOut) distOut.textContent = `${dist} cm`;
 
-webcamBtn.addEventListener("click", async () => {
-  if (webcamStream) {
-    stopWebcam();
-    return;
-  }
-  if (sweepTimer) {
-    clearInterval(sweepTimer);
-    sweepTimer = null;
-    autoBtn.setAttribute("aria-pressed", "false");
-    autoBtn.textContent = "Auto-Drive Sweep";
-  }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert("Webcam API requires HTTPS or localhost.");
-    return;
-  }
-  try {
-    webcamStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 }, audio: false });
-    webcamVideo.srcObject = webcamStream;
-    await webcamVideo.play();
-    webcamBtn.setAttribute("aria-pressed", "true");
-    webcamBtn.textContent = "Stop Webcam";
-    processWebcamFrame();
-  } catch (err) {
-    alert("Could not open webcam: " + (err.message || err));
-    stopWebcam();
-  }
-});
+    const nearCx = w / 2 + nearOff;
+    const farCx = Math.max(20, Math.min(w - 20, nearCx + curve));
+    const err = visible ? CONSTANTS.nearWeight * (nearCx - w / 2) + CONSTANTS.farWeight * (farCx - w / 2) : 0;
+    const curv = visible ? farCx - nearCx : 0;
 
-resetFaultBtn.addEventListener("click", () => {
-  if (parseInt(distEl.value, 10) >= STOP_CM) {
-    latchedFault = "OK";
-    fsmMode = "GO";
+    ctx.fillStyle = "#d9dde2";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#0a0e14";
+    ctx.fillRect(w, 0, w, h);
+
+    if (visible) {
+      ctx.strokeStyle = "#22c55e";
+      ctx.lineWidth = 28;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(farCx, 0);
+      ctx.lineTo(nearCx, h);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(w + farCx, 0);
+      ctx.lineTo(w + nearCx, h);
+      ctx.stroke();
+    }
+
+    renderHud(visible, err, dist, visible ? 0.98 : 0.0, curv);
   }
-  requestAnimationFrame(updateSyntheticSim);
-});
 
-const PRESETS = {
-  forward: { offset: 8, curve: 10, dist: 85, visible: true },
-  curve: { offset: 10, curve: 42, dist: 85, visible: true },
-  drift: { offset: 72, curve: 32, dist: 85, visible: true },
-  obstacle: { offset: 0, curve: 0, dist: 12, visible: true },
-  lost: { offset: 0, curve: 0, dist: 85, visible: false },
-};
+  function processWebcamFrame() {
+    if (!webcamStream) return;
+    const w = CONSTANTS.width;
+    const h = CONSTANTS.height;
+    if (webcamVideo.readyState >= 2) {
+      ctx.drawImage(webcamVideo, 0, 0, w, h);
+      const camImg = ctx.getImageData(0, 0, w, h);
+      const data = camImg.data;
+      if (!webcamMaskImg) webcamMaskImg = ctx.createImageData(w, h);
+      const mOut = webcamMaskImg.data;
+      const bin = new Uint8Array(w * h);
+      const [hLo, sLo, vLo] = CONSTANTS.greenLo;
+      const [hHi, sHi, vHi] = CONSTANTS.greenHi;
 
-document.querySelectorAll("[data-preset]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const p = PRESETS[btn.getAttribute("data-preset")];
-    if (!p) return;
-    if (webcamStream) stopWebcam();
-    if (sweepTimer) {
-      clearInterval(sweepTimer);
+      let totalGreen = 0;
+      for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        const [hv, sv, vv] = rgbToOpenCvHsv(data[i], data[i + 1], data[i + 2]);
+        if (hv >= hLo && hv <= hHi && sv >= sLo && sv <= sHi && vv >= vLo && vv <= vHi) {
+          bin[p] = 1;
+          mOut[i] = 255;
+          mOut[i + 1] = 255;
+          mOut[i + 2] = 255;
+          mOut[i + 3] = 255;
+          if (p >= CONSTANTS.farTop * w && p < CONSTANTS.nearBot * w) totalGreen++;
+        } else {
+          mOut[i] = 10;
+          mOut[i + 1] = 14;
+          mOut[i + 2] = 20;
+          mOut[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(webcamMaskImg, w, 0);
+
+      let found = false;
+      let err = 0;
+      let conf = 0;
+      let curv = 0;
+      if (totalGreen >= CONSTANTS.minPixels) {
+        let [near, nearArea] = bandCx(bin, CONSTANTS.nearTop, CONSTANTS.nearBot);
+        let [far, farArea] = bandCx(bin, CONSTANTS.farTop, CONSTANTS.farBot);
+        if (near !== null || far !== null) {
+          const both = near !== null && far !== null;
+          if (both) curv = /** @type {number} */ (far) - /** @type {number} */ (near);
+          if (near === null) near = far;
+          if (far === null) far = near;
+          err =
+            CONSTANTS.nearWeight * (/** @type {number} */ (near) - w / 2) +
+            CONSTANTS.farWeight * (/** @type {number} */ (far) - w / 2);
+          conf = Math.min(1.0, ((nearArea + farArea) / Math.max(1, totalGreen)) * (both ? 1.0 : 0.65));
+          found = true;
+        }
+      }
+      const dist = parseInt(distEl.value, 10);
+      if (distOut) distOut.textContent = `${dist} cm`;
+      renderHud(found, err, dist, conf, curv);
+    }
+    webcamRaf = requestAnimationFrame(processWebcamFrame);
+  }
+
+  function stopWebcam() {
+    if (webcamRaf !== null) cancelAnimationFrame(webcamRaf);
+    webcamRaf = null;
+    if (webcamStream) {
+      webcamStream.getTracks().forEach((t) => t.stop());
+      webcamStream = null;
+    }
+    webcamBtn.setAttribute("aria-pressed", "false");
+    webcamBtn.textContent = "Use Laptop Webcam";
+    requestAnimationFrame(updateSyntheticSim);
+  }
+
+  function stopSweep() {
+    if (sweepTimer !== null) {
+      window.clearInterval(sweepTimer);
       sweepTimer = null;
       autoBtn.setAttribute("aria-pressed", "false");
       autoBtn.textContent = "Auto-Drive Sweep";
     }
-    if (p.dist >= STOP_CM) latchedFault = "OK";
-    fsmMode = "GO";
-    offsetEl.value = p.offset;
-    curveEl.value = p.curve;
-    distEl.value = p.dist;
-    presentEl.checked = p.visible;
+  }
+
+  webcamBtn.addEventListener("click", async () => {
+    if (webcamStream) {
+      stopWebcam();
+      return;
+    }
+    stopSweep();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      window.alert("Webcam API requires HTTPS or localhost.");
+      return;
+    }
+    try {
+      webcamStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: CONSTANTS.width, height: CONSTANTS.height },
+        audio: false,
+      });
+      webcamVideo.srcObject = webcamStream;
+      await webcamVideo.play();
+      webcamBtn.setAttribute("aria-pressed", "true");
+      webcamBtn.textContent = "Stop Webcam";
+      processWebcamFrame();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      window.alert("Could not open webcam: " + msg);
+      stopWebcam();
+    }
+  });
+
+  resetFaultBtn.addEventListener("click", () => {
+    if (parseInt(distEl.value, 10) >= CONSTANTS.stopCm) {
+      state.latchedFault = "OK";
+      state.fsmMode = "GO";
+    }
     requestAnimationFrame(updateSyntheticSim);
   });
-});
 
-[offsetEl, curveEl, distEl, presentEl, curveSlowEl, approachSlowEl].forEach((el) => {
-  if (el) el.addEventListener("input", updateSyntheticSim);
-});
+  /** @type {Record<string, { offset: number, curve: number, dist: number, visible: boolean }>} */
+  const presets = {
+    forward: { offset: 8, curve: 10, dist: 85, visible: true },
+    curve: { offset: 10, curve: 42, dist: 85, visible: true },
+    drift: { offset: 72, curve: 32, dist: 85, visible: true },
+    obstacle: { offset: 0, curve: 0, dist: 12, visible: true },
+    lost: { offset: 0, curve: 0, dist: 85, visible: false },
+  };
 
-autoBtn.addEventListener("click", () => {
-  if (webcamStream) stopWebcam();
-  if (sweepTimer) {
-    clearInterval(sweepTimer);
-    sweepTimer = null;
-    autoBtn.setAttribute("aria-pressed", "false");
-    autoBtn.textContent = "Auto-Drive Sweep";
-    return;
-  }
-  latchedFault = "OK";
-  autoBtn.setAttribute("aria-pressed", "true");
-  autoBtn.textContent = "Stop Sweep";
-  let tick = 0;
-  sweepTimer = setInterval(() => {
-    tick += 0.08;
-    if (parseInt(distEl.value, 10) >= STOP_CM && latchedFault !== "OK") latchedFault = "OK";
-    offsetEl.value = Math.round(52 * Math.sin(tick));
-    curveEl.value = Math.round(35 * Math.cos(tick * 1.3));
-    distEl.value = tick % 12 > 9.5 ? 14 : 85;
-    requestAnimationFrame(updateSyntheticSim);
-  }, 50);
-});
+  document.querySelectorAll("[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-preset") || "";
+      const p = presets[key];
+      if (!p) return;
+      if (webcamStream) stopWebcam();
+      stopSweep();
+      if (p.dist >= CONSTANTS.stopCm) state.latchedFault = "OK";
+      state.fsmMode = "GO";
+      offsetEl.value = String(p.offset);
+      curveEl.value = String(p.curve);
+      distEl.value = String(p.dist);
+      presentEl.checked = p.visible;
+      requestAnimationFrame(updateSyntheticSim);
+    });
+  });
 
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) return;
-  if (sweepTimer) {
-    clearInterval(sweepTimer);
-    sweepTimer = null;
-    autoBtn.setAttribute("aria-pressed", "false");
-    autoBtn.textContent = "Auto-Drive Sweep";
-  }
-  if (webcamStream) stopWebcam();
-});
+  [offsetEl, curveEl, distEl, presentEl, curveSlowEl, approachSlowEl].forEach((el) => {
+    if (el) el.addEventListener("input", updateSyntheticSim);
+  });
 
-requestAnimationFrame(updateSyntheticSim);
+  autoBtn.addEventListener("click", () => {
+    if (webcamStream) stopWebcam();
+    if (sweepTimer !== null) {
+      stopSweep();
+      return;
+    }
+    state.latchedFault = "OK";
+    autoBtn.setAttribute("aria-pressed", "true");
+    autoBtn.textContent = "Stop Sweep";
+    let tick = 0;
+    sweepTimer = window.setInterval(() => {
+      tick += 0.08;
+      if (parseInt(distEl.value, 10) >= CONSTANTS.stopCm && state.latchedFault !== "OK") {
+        state.latchedFault = "OK";
+      }
+      offsetEl.value = String(Math.round(52 * Math.sin(tick)));
+      curveEl.value = String(Math.round(35 * Math.cos(tick * 1.3)));
+      distEl.value = String(tick % 12 > 9.5 ? 14 : 85);
+      requestAnimationFrame(updateSyntheticSim);
+    }, 50);
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    stopSweep();
+    if (webcamStream) stopWebcam();
+  });
+
+  requestAnimationFrame(updateSyntheticSim);
+}
+
+if (typeof document !== "undefined") {
+  initBrowserSimulator();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    CONSTANTS,
+    bandCx,
+    clampPwm,
+    createSimState,
+    evaluateDecision,
+    rampPwm,
+    rgbToOpenCvHsv,
+  };
+}
