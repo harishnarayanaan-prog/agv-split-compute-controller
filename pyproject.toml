@@ -1,17 +1,43 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agv-split-compute-controller"
+version = "1.1.0"
+description = "Split-compute 4WD green-line AGV: Raspberry Pi 4 OpenCV vision + Arduino Uno fail-safe controller"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+  "opencv-python>=4.9,<6",
+  "numpy>=2.4,<3",
+  "pyserial==3.5",
+]
+
+[project.scripts]
+green-go = "robot.main:main"
+
+[tool.setuptools.packages.find]
+where = ["pi"]
+include = ["robot*"]
+
 [tool.pytest.ini_options]
+pythonpath = ["pi"]
 testpaths = ["tests"]
 addopts = "-v"
 
 [tool.coverage.run]
+branch = true
 source = ["pi/robot"]
 omit = ["pi/robot/__init__.py"]
 
 [tool.coverage.report]
-fail_under = 90
+fail_under = 95
 show_missing = true
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]

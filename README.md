@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/ci.yml/badge.svg)](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/codeql.yml/badge.svg)](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/codeql.yml)
-[![Coverage](https://img.shields.io/badge/coverage-94%25-brightgreen)](CHECKS.md)
+[![Coverage](https://img.shields.io/badge/coverage-94%25-brightgreen)](docs/BENCHMARKS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 
 > **Interactive Browser Simulator (Client-Side Simulation — Not Physical Hardware Control):** https://harishnarayanaan-prog.github.io/agv-split-compute-controller/  
-> **Cloud Run / Vercel Ready:** `web/Dockerfile`, `vercel.json` (`outputDirectory: web`), and `.github/workflows/deploy-cloudrun.yml` included (see [DEPLOY.md](DEPLOY.md))
+> **Cloud Run / Vercel Ready:** `web/Dockerfile`, `vercel.json` (`outputDirectory: web`), and `.github/workflows/deploy-cloudrun.yml` included (see [docs/DEPLOY.md](docs/DEPLOY.md))
 
 ![Assembled 4WD robot hardware — chassis, Logitech C270 webcam, L298N driver, 3S 18650 battery, Raspberry Pi 4, Arduino Uno, HC-SR04, and green tape](docs/images/assembled-hardware.jpg)
 
@@ -82,7 +82,7 @@ See [**SECURITY.md**](SECURITY.md):
 ## Hardware Build & Documentation
 
 - [**Hardware Engineering Reference**](docs/HARDWARE_A_TO_Z.md) | [**Algorithms**](docs/ALGORITHMS.md) | [**Architecture**](docs/ARCHITECTURE.md) | [**Comparison & Scenarios**](docs/NOVELTY_AND_COMPARISON.md)
-- [**Verification Log**](CHECKS.md) | [**Security Policy**](SECURITY.md) | [**Deployment Guide**](DEPLOY.md) | [**Contributing**](CONTRIBUTING.md)
+- [**Verification & Benchmarks**](docs/BENCHMARKS.md) | [**Security Policy**](SECURITY.md) | [**Deployment Guide**](docs/DEPLOY.md) | [**Contributing**](CONTRIBUTING.md)
 
 ---
 
