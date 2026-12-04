@@ -41,8 +41,18 @@ target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
-ignore = ["S101", "S104", "S311"]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "N", "C90", "D", "ANN", "PL", "RUF", "PTH"]
+ignore = ["S101", "S104", "S311", "D104", "D203", "D213", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/*.py" = ["D", "ANN", "PLR2004", "S105", "S106", "S310", "PTH", "PLC0415", "C901"]
+"**/tools/*.py" = ["PLR2004"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.mypy]
 python_version = "3.11"

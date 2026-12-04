@@ -11,6 +11,10 @@ import sys
 import cv2
 import numpy as np
 
+_SAT_MIN = 40
+_MIN_SAT_PIXELS = 20
+_ROI_PARTS = 4
+
 
 def suggest_hsv_bounds(
     tape_bgr: np.ndarray,
@@ -27,8 +31,8 @@ def suggest_hsv_bounds(
 
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     # Focus on saturated/bright pixels when whole-frame photo includes background
-    sat_mask = hsv[:, :, 1] >= 40
-    samples = hsv[sat_mask] if np.count_nonzero(sat_mask) >= 20 else hsv.reshape(-1, 3)
+    sat_mask = hsv[:, :, 1] >= _SAT_MIN
+    samples = hsv[sat_mask] if np.count_nonzero(sat_mask) >= _MIN_SAT_PIXELS else hsv.reshape(-1, 3)
 
     lo_p = np.percentile(samples, 5, axis=0)
     hi_p = np.percentile(samples, 95, axis=0)
@@ -66,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     roi_tuple = None
     if args.roi:
         parts = [int(p.strip()) for p in args.roi.split(",")]
-        if len(parts) != 4:
+        if len(parts) != _ROI_PARTS:
             print("Error: --roi must be x,y,w,h", file=sys.stderr)
             return 1
         roi_tuple = (parts[0], parts[1], parts[2], parts[3])

@@ -5,9 +5,19 @@ from __future__ import annotations
 from typing import Literal
 
 from robot.config import RobotConfig
+from robot.enums import DriveAction, RobotMode
 
 _CFG = RobotConfig()
-Action = tuple[Literal["STOP"]] | tuple[Literal["MOVE"], float, float, int] | None
+_MIN_DT_S = 0.005
+_MAX_DT_S = 0.25
+_NUDGE_BASE_MS = 35
+_NUDGE_MAX_MS = 100
+_NUDGE_ERR_GAIN = 0.8
+_MIN_GREEN_CONFIRM = 2
+
+Action = (
+    tuple[Literal[DriveAction.STOP]] | tuple[Literal[DriveAction.MOVE], float, float, int] | None
+)
 
 
 def clamp_pwm(
@@ -30,7 +40,7 @@ def ramp_pwm(
     max_pwm: int = _CFG.max_pwm,
 ) -> int:
     """Limit PWM slew rate and force zero-crossing before reversing motor direction."""
-    target_int = int(round(target_pwm))
+    target_int = round(target_pwm)
     if target_int == 0:
         return 0
     if prev_pwm != 0 and (prev_pwm > 0) != (target_int > 0):
@@ -53,6 +63,7 @@ class PidController:
         integral_limit: float = 180.0,
         deriv_alpha: float = 0.4,
     ) -> None:
+        """Initialize gains, integral limit, and derivative low-pass filter factor."""
         self.kp = float(kp)
         self.ki = float(ki)
         self.kd = float(kd)
@@ -70,7 +81,7 @@ class PidController:
 
     def update(self, err: float, dt: float = 0.033) -> float:
         """Compute PID steering correction for current lateral error."""
-        clamped_dt = max(0.005, min(0.25, float(dt)))
+        clamped_dt = max(_MIN_DT_S, min(_MAX_DT_S, float(dt)))
         self.integral = max(
             -self.integral_limit,
             min(self.integral_limit, self.integral + err * clamped_dt),
@@ -89,30 +100,36 @@ def step_fsm(
     err: float,
     recentre_elapsed: float,
     steer_corr: float | None = None,
+    *,
     cfg: RobotConfig = _CFG,
-) -> tuple[str, Action, str, float]:
+) -> tuple[RobotMode, Action, str, float]:
     """Compute next (mode, action, status, extra_sleep_s) from current vision state."""
-    if green_count < 2:
-        return "GO", ("STOP",), "NO GREEN - STOPPED", 0.0
-    if mode == "GO":
+    if green_count < _MIN_GREEN_CONFIRM:
+        return RobotMode.GO, (DriveAction.STOP,), "NO GREEN - STOPPED", 0.0
+    if mode == RobotMode.GO:
         if abs(err) > cfg.out_tol_px:
-            return "RECENTRE", ("STOP",), f"OFF CENTRE error={err:+.0f} - STOP", 0.0
+            return (
+                RobotMode.RECENTRE,
+                (DriveAction.STOP,),
+                f"OFF CENTRE error={err:+.0f} - STOP",
+                0.0,
+            )
         corr = (cfg.pid.kp * err) if steer_corr is None else float(steer_corr)
         return (
-            "GO",
-            ("MOVE", cfg.forward_pwm + corr, cfg.forward_pwm - corr, cfg.cmd_ms),
+            RobotMode.GO,
+            (DriveAction.MOVE, cfg.forward_pwm + corr, cfg.forward_pwm - corr, cfg.cmd_ms),
             f"ON TAPE - FORWARD error={err:+.0f}",
             0.0,
         )
     if abs(err) <= cfg.in_tol_px:
-        return "GO", None, f"CENTRED error={err:+.0f} - RESUMING", 0.0
+        return RobotMode.GO, None, f"CENTRED error={err:+.0f} - RESUMING", 0.0
     if recentre_elapsed > cfg.recentre_timeout_s:
-        return "RECENTRE", ("STOP",), "CANNOT RECENTRE - STOPPED", 0.0
+        return RobotMode.RECENTRE, (DriveAction.STOP,), "CANNOT RECENTRE - STOPPED", 0.0
     direction = 1 if err > 0 else -1
-    ms = int(min(100, 35 + 0.8 * abs(err)))
+    ms = int(min(_NUDGE_MAX_MS, _NUDGE_BASE_MS + _NUDGE_ERR_GAIN * abs(err)))
     return (
-        "RECENTRE",
-        ("MOVE", cfg.pivot_pwm * direction, -cfg.pivot_pwm * direction, ms),
+        RobotMode.RECENTRE,
+        (DriveAction.MOVE, cfg.pivot_pwm * direction, -cfg.pivot_pwm * direction, ms),
         f"NUDGE error={err:+.0f} {'right' if direction > 0 else 'left'}",
         ms / 1000.0 + cfg.settle_s,
     )

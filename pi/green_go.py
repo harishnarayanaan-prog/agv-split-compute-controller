@@ -19,11 +19,12 @@ from robot.config import (  # noqa: E402
 )
 from robot.control import PidController, clamp_pwm, ramp_pwm, step_fsm  # noqa: E402
 from robot.decision import Decision, DecisionContext, UltrasonicFilter, decide  # noqa: E402
-from robot.hud import STATE  # noqa: E402
+from robot.enums import DriveAction, FaultState, PixelFormat, RobotMode  # noqa: E402
+from robot.hud import STATE, HudRenderCache  # noqa: E402
 from robot.hud import HudHandler as Handler  # noqa: E402
 from robot.hud import render_hud_jpeg as render  # noqa: E402
 from robot.hud import start_hud_server as start_web  # noqa: E402
-from robot.main import Cam, main, parse_args  # noqa: E402
+from robot.main import Cam, LoopOptions, main, parse_args  # noqa: E402
 from robot.serial_link import DummyUno, Uno, parse_uno_line, serial  # noqa: E402
 from robot.vision import VisionTracker, band_cx, find_tape, find_tape_detailed  # noqa: E402
 
@@ -44,14 +45,20 @@ STOP_CM = _DEFAULT_CFG.stop_cm
 CMD_MS = _DEFAULT_CFG.cmd_ms
 
 __all__ = [
+    "STATE",
     "Cam",
     "Decision",
     "DecisionContext",
+    "DriveAction",
     "DummyUno",
+    "FaultState",
     "Handler",
+    "HudRenderCache",
+    "LoopOptions",
     "PidController",
+    "PixelFormat",
     "RobotConfig",
-    "STATE",
+    "RobotMode",
     "UltrasonicFilter",
     "Uno",
     "VisionTracker",

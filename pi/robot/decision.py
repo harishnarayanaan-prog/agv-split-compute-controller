@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from robot.config import RobotConfig
 from robot.control import Action, step_fsm
+from robot.enums import DriveAction, FaultState, RobotMode
+
+_MIN_CONFIRM_FRAMES = 2
+_MIN_APPROACH_SCALE = 0.35
 
 
 @dataclass(frozen=True)
@@ -33,7 +37,7 @@ class DecisionContext:
     curve_slowdown: bool = False
     recover_lost: bool = False
     recover_timeout_s: float = 1.5
-    cfg: RobotConfig = RobotConfig()
+    cfg: RobotConfig = field(default_factory=RobotConfig)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,7 @@ class UltrasonicFilter:
     """Median filter over recent valid readings plus hysteresis for Pi-side display/slowdown."""
 
     def __init__(self, window: int = 5, stop_cm: int = 20, hysteresis_cm: int = 3) -> None:
+        """Configure median filter window size, stop threshold, and clear hysteresis."""
         self.window = max(1, int(window))
         self.stop_cm = int(stop_cm)
         self.hysteresis_cm = max(0, int(hysteresis_cm))
@@ -75,129 +80,134 @@ class UltrasonicFilter:
         return med
 
 
+def _stop_decision(next_mode: str, status: str, reason: str) -> Decision:
+    return Decision((DriveAction.STOP,), 0.0, 0.0, 0, next_mode, status, reason)
+
+
+def _decide_safety(ctx: DecisionContext, cfg: RobotConfig) -> Decision | None:
+    if not ctx.connected:
+        return _stop_decision(
+            RobotMode.GO, "SERIAL DISCONNECTED - STOPPED", "STOP: Arduino serial disconnected"
+        )
+    if ctx.fault_state != FaultState.OK:
+        return _stop_decision(
+            RobotMode.GO,
+            f"LATCHED {ctx.fault_state} - STOPPED",
+            f"STOP: Arduino fault {ctx.fault_state} requires explicit reset",
+        )
+    if not ctx.frame_valid or ctx.frame_age_s > cfg.frame_timeout_s:
+        return _stop_decision(
+            RobotMode.GO,
+            "NO FRAME - STOPPED",
+            f"STOP: camera frame missing or stale ({ctx.frame_age_s:.2f}s)",
+        )
+    if ctx.dist_cm < 0:
+        return _stop_decision(
+            RobotMode.GO,
+            "SENSOR FAULT (-1) - STOPPED",
+            "STOP: HC-SR04 timeout/out-of-range (-1 fail-safe)",
+        )
+    if ctx.dist_cm < cfg.stop_cm:
+        return _stop_decision(
+            RobotMode.GO,
+            f"OBSTACLE {ctx.dist_cm}cm - STOPPED",
+            f"STOP: raw distance {ctx.dist_cm}cm < {cfg.stop_cm}cm threshold",
+        )
+    return None
+
+
+def _decide_line_lost(ctx: DecisionContext, cfg: RobotConfig) -> Decision | None:
+    if ctx.found or not ctx.recover_lost or ctx.last_known_err == 0.0:
+        return None
+    if ctx.recover_elapsed_s >= ctx.recover_timeout_s:
+        return None
+    direction = 1 if ctx.last_known_err > 0 else -1
+    side = "right" if direction > 0 else "left"
+    return Decision(
+        (DriveAction.MOVE, cfg.pivot_pwm * direction, -cfg.pivot_pwm * direction, cfg.cmd_ms),
+        cfg.pivot_pwm * direction,
+        -cfg.pivot_pwm * direction,
+        cfg.cmd_ms,
+        RobotMode.RECOVER,
+        f"RECOVER {side} last_err={ctx.last_known_err:+.0f}",
+        f"RECOVER: line lost, turning {side} toward last error {ctx.last_known_err:+.0f}px",
+    )
+
+
+def _compute_forward_speed_scale(ctx: DecisionContext, cfg: RobotConfig) -> tuple[float, str]:
+    scale = 1.0
+    notes: list[str] = []
+    if ctx.approach_slowdown and cfg.stop_cm <= ctx.filtered_dist_cm < cfg.approach_slowdown_cm:
+        span = float(cfg.approach_slowdown_cm - cfg.stop_cm)
+        scale = min(
+            scale, max(_MIN_APPROACH_SCALE, float(ctx.filtered_dist_cm - cfg.stop_cm) / span)
+        )
+        notes.append(f"approach={ctx.filtered_dist_cm}cm")
+    if ctx.curve_slowdown and abs(ctx.curvature_px) > cfg.curvature_threshold_px:
+        scale = min(scale, cfg.curve_slowdown_factor)
+        notes.append(f"curve={ctx.curvature_px:+.0f}px")
+    return scale, (" (" + ", ".join(notes) + ")" if notes else "")
+
+
+def _format_drive_reason(next_mode: str, ctx: DecisionContext, speed_note: str) -> str:
+    if next_mode == RobotMode.RECENTRE:
+        return (
+            f"RECENTRE: |err|={abs(ctx.error_px):.0f}px, "
+            f"dist={ctx.dist_cm}cm, conf={ctx.confidence:.2f}"
+        )
+    if next_mode == RobotMode.GO:
+        prefix = "SLOWDOWN" if speed_note else "FOLLOW"
+        return (
+            f"{prefix}: err={ctx.error_px:+.0f}px, conf={ctx.confidence:.2f}, "
+            f"dist={ctx.dist_cm}cm{speed_note}"
+        )
+    return "STOP: waiting on green confirmation"
+
+
 def decide(ctx: DecisionContext) -> Decision:
     """Pure explainable decision function; reproduces default behavior when flags are off."""
     cfg = ctx.cfg
-    if not ctx.connected:
-        return Decision(
-            ("STOP",),
-            0.0,
-            0.0,
-            0,
-            "GO",
-            "SERIAL DISCONNECTED - STOPPED",
-            "STOP: Arduino serial disconnected",
-        )
-    if ctx.fault_state != "OK":
-        return Decision(
-            ("STOP",),
-            0.0,
-            0.0,
-            0,
-            "GO",
-            f"ARDUINO {ctx.fault_state} - LATCHED STOP",
-            f"STOP: Arduino safety latch active ({ctx.fault_state})",
-        )
-    if not ctx.frame_valid or ctx.frame_age_s > cfg.frame_timeout_s:
-        return Decision(
-            ("STOP",),
-            0.0,
-            0.0,
-            0,
-            "GO",
-            "NO FRAME from camera - STOPPED",
-            f"STOP: camera frame stale ({ctx.frame_age_s:.2f}s > {cfg.frame_timeout_s:.2f}s)",
-        )
-    if ctx.dist_cm < 0:
-        return Decision(
-            ("STOP",),
-            0.0,
-            0.0,
-            0,
-            "GO",
-            "SENSOR FAULT - STOPPED",
-            "STOP: HC-SR04 returned -1 sensor fault",
-        )
-    if ctx.dist_cm < cfg.stop_cm:
-        return Decision(
-            ("STOP",),
-            0.0,
-            0.0,
-            0,
-            "GO",
-            f"OBSTACLE {ctx.dist_cm} cm - STOPPED",
-            f"STOP: obstacle {ctx.dist_cm} cm < {cfg.stop_cm} cm",
-        )
+    safety_dec = _decide_safety(ctx, cfg)
+    if safety_dec is not None:
+        return safety_dec
 
-    if not ctx.found and ctx.recover_lost and ctx.recover_elapsed_s <= ctx.recover_timeout_s:
-        direction = 1 if ctx.last_known_err >= 0 else -1
-        side = "right" if direction > 0 else "left"
-        return Decision(
-            ("MOVE", cfg.pivot_pwm * direction, -cfg.pivot_pwm * direction, 80),
-            float(cfg.pivot_pwm * direction),
-            float(-cfg.pivot_pwm * direction),
-            80,
-            "RECOVER",
-            f"RECOVER {side} ({ctx.recover_elapsed_s:.1f}s/{ctx.recover_timeout_s:.1f}s)",
-            f"RECOVER: line lost, turning {side} toward last error {ctx.last_known_err:+.0f} px",
-        )
+    lost_dec = _decide_line_lost(ctx, cfg)
+    if lost_dec is not None:
+        return lost_dec
 
     next_mode, action, status, extra_sleep = step_fsm(
-        ctx.mode,
-        ctx.green_count,
-        ctx.error_px,
-        ctx.recentre_elapsed_s,
-        ctx.steer_corr,
-        cfg=cfg,
+        ctx.mode, ctx.green_count, ctx.error_px, ctx.recentre_elapsed_s, ctx.steer_corr, cfg=cfg
     )
-
     if action is None:
         return Decision(
-            None,
-            0.0,
-            0.0,
-            0,
-            next_mode,
-            status,
-            f"RESUME: error {ctx.error_px:+.0f} px <= {cfg.in_tol_px:.0f} px",
-            extra_sleep,
+            None, 0.0, 0.0, 0, next_mode, status, "RESUMING: error back inside tolerance"
         )
-    if action[0] == "STOP":
-        if ctx.green_count < 2:
-            reason = "STOP: green tape not detected (< 2 frames)"
-        elif ctx.mode == "RECENTRE" and ctx.recentre_elapsed_s > cfg.recentre_timeout_s:
-            reason = (
-                f"STOP: recentre timed out "
-                f"({ctx.recentre_elapsed_s:.1f}s > {cfg.recentre_timeout_s:.0f}s)"
-            )
+    if action[0] == DriveAction.STOP:
+        if ctx.green_count < _MIN_CONFIRM_FRAMES:
+            reason = "STOP: lost green line or awaiting 2-frame confirmation"
+        elif next_mode == RobotMode.RECENTRE and ctx.recentre_elapsed_s > cfg.recentre_timeout_s:
+            reason = "STOP: recentre timed out"
         else:
-            reason = f"RECENTRE: error {ctx.error_px:+.0f} px > {cfg.out_tol_px:.0f} px"
+            reason = status
         return Decision(action, 0.0, 0.0, 0, next_mode, status, reason, extra_sleep)
 
-    left, right, ms = float(action[1]), float(action[2]), int(action[3])
-    reason = f"FOLLOW: error {ctx.error_px:+.0f} px (conf {ctx.confidence:.2f})"
-    if next_mode == "RECENTRE":
-        reason = f"RECENTRE: error {ctx.error_px:+.0f} px > {cfg.out_tol_px:.0f} px"
-    else:
-        target_fwd = float(cfg.forward_pwm)
-        slow_reasons: list[str] = []
-        if ctx.approach_slowdown and cfg.stop_cm <= ctx.filtered_dist_cm < 60:
-            scale = max(0.0, min(1.0, (ctx.filtered_dist_cm - cfg.stop_cm) / (60.0 - cfg.stop_cm)))
-            approach_fwd = cfg.min_pwm + scale * (cfg.forward_pwm - cfg.min_pwm)
-            if approach_fwd < target_fwd:
-                target_fwd = approach_fwd
-                slow_reasons.append(f"obstacle {ctx.filtered_dist_cm} cm")
-        if ctx.curve_slowdown and abs(ctx.curvature_px) > 18.0:
-            trim = min(float(cfg.forward_pwm - cfg.min_pwm), (abs(ctx.curvature_px) - 18.0) * 0.65)
-            curve_fwd = float(cfg.forward_pwm) - trim
-            if curve_fwd < target_fwd:
-                target_fwd = curve_fwd
-                slow_reasons.append(f"bend {ctx.curvature_px:+.0f} px ahead")
-        if target_fwd < cfg.forward_pwm:
-            corr = left - cfg.forward_pwm
-            left = target_fwd + corr
-            right = target_fwd - corr
-            action = ("MOVE", left, right, ms)
-            reason = f"SLOWDOWN ({', '.join(slow_reasons)}): {target_fwd:.0f} PWM"
+    left = float(action[1])
+    right = float(action[2])
+    ms = int(action[3])
+    speed_note = ""
+    if next_mode == RobotMode.GO:
+        scale, speed_note = _compute_forward_speed_scale(ctx, cfg)
+        if scale < 1.0:
+            left *= scale
+            right *= scale
 
-    return Decision(action, left, right, ms, next_mode, status, reason, extra_sleep)
+    return Decision(
+        action,
+        left,
+        right,
+        ms,
+        next_mode,
+        status,
+        _format_drive_reason(next_mode, ctx, speed_note),
+        extra_sleep,
+    )

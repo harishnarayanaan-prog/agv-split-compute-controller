@@ -1,31 +1,62 @@
-"""Read-only HTTP HUD server with token auth, per-IP limits, and on-demand JPEG encode."""
+"""Read-only HTTP/HTTPS MJPEG HUD server with header auth, rate limits, and TLS."""
 
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
+import pathlib
+import ssl
+import sys
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict, deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, TypedDict
+from typing import ClassVar, TypedDict
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from robot.config import RobotConfig
+from robot.enums import FaultState
 
 LOG = logging.getLogger("robot.hud")
 _CFG = RobotConfig()
+_MIN_JPEG_Q = 10
+_MAX_JPEG_Q = 95
+_HUD_PANEL_W = 640
+_HUD_PANEL_H = 240
+_COLOR_PASS = (0, 220, 0)
+_COLOR_FAIL = (0, 0, 255)
+_COLOR_WARN = (0, 200, 255)
+_LINE_HUD_WARN_Y = 48
+_TEXT_HUD_LINE_1_Y = 24
+_CSP_HEADER = (
+    "default-src 'self'; script-src 'none'; style-src 'self'; "
+    "img-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+)
+_HUD_CSS = (
+    b"body{background:#111;color:#eee;text-align:center;font-family:sans-serif;margin:1rem}"
+    b"img{width:95%;max-width:960px;border:1px solid #334;border-radius:8px}"
+)
+_HUD_HTML = (
+    b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    b"<title>4WD Robot HUD</title>"
+    b"<link rel='stylesheet' href='/hud.css'></head><body>"
+    b"<h3>4WD Green Line Robot - Read-Only Live HUD (camera | green mask)</h3>"
+    b"<img src='/stream' alt='Live robot camera and green HSV mask'></body></html>"
+)
 
 
-class HudState(TypedDict):
-    """Shared telemetry dictionary rendered onto the HUD."""
+class HudSnapshot(TypedDict):
+    """JSON-serializable subset of HudState without raw NumPy frame/mask arrays."""
 
-    frame: NDArray[np.uint8] | None
-    mask: NDArray[np.uint8] | None
     err: float
     curvature_px: float
     confidence: float
@@ -39,6 +70,14 @@ class HudState(TypedDict):
     connected: bool
 
 
+class HudState(HudSnapshot):
+    """Thread-safe shared telemetry snapshot exposed over HTTP HUD routes."""
+
+    frame: NDArray[np.uint8] | None
+    mask: NDArray[np.uint8] | None
+
+
+_STATE_LOCK = threading.Lock()
 STATE: HudState = {
     "frame": None,
     "mask": None,
@@ -48,123 +87,206 @@ STATE: HudState = {
     "status": "starting",
     "reason": "",
     "lighting_warning": "",
-    "dist": -1,
-    "fault": "OK",
+    "dist": _CFG.stop_cm,
+    "fault": FaultState.OK,
     "pwm_l": 0,
     "pwm_r": 0,
     "connected": False,
 }
 
-_STATE_LOCK = threading.RLock()
-_JPEG_CACHE_LOCK = threading.Lock()
-_LAST_JPEG: bytes | None = None
-_LAST_JPEG_TS: float = 0.0
-_HUD_BUF: NDArray[np.uint8] | None = None
-_HUD_BUF_SHAPE: tuple[int, int] = (0, 0)
-_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+@dataclass
+class HudRenderCache:
+    """Thread-safe pre-allocated buffer and throttle cache for HUD JPEG frames."""
+
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _buf: NDArray[np.uint8] | None = None
+    _shape: tuple[int, int] | None = None
+    _last_jpeg: bytes | None = None
+    _last_ts: float = 0.0
+
+    def get_canvas(self, height: int, width: int) -> NDArray[np.uint8]:
+        """Return zero-initialized composite buffer sized for side-by-side frame + mask."""
+        target = (height, width * 2)
+        if self._buf is None or self._shape != target:
+            self._buf = np.zeros((target[0], target[1], 3), dtype=np.uint8)
+            self._shape = target
+        return self._buf
+
+    def render(
+        self,
+        state: Mapping[str, object] | None = None,
+        min_interval_s: float = _CFG.hud_min_interval_s,
+        jpeg_quality: int = _CFG.hud_jpeg_quality,
+    ) -> bytes | None:
+        """Encode latest side-by-side RGB + HSV mask overlay into JPEG with caching."""
+        now = time.monotonic()
+        with self._lock:
+            if (
+                state is None
+                and self._last_jpeg is not None
+                and (now - self._last_ts) < min_interval_s
+            ):
+                return self._last_jpeg
+
+            frame, mask, st, warn, dist, flt, pwm_l, pwm_r, conf, err = _extract_render_inputs(
+                state
+            )
+            if frame is None:
+                return None
+
+            h, w = frame.shape[:2]
+            combo = self.get_canvas(h, w)
+            combo[:, :w] = frame
+            if mask is not None and mask.shape[:2] == (h, w):
+                combo[:, w:] = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+            else:
+                combo[:, w:] = 0
+
+            cx = w // 2
+            cv2.line(combo, (cx, 0), (cx, h), (180, 180, 180), 1)
+            cv2.line(combo, (0, _CFG.far_top), (w, _CFG.far_top), (255, 255, 0), 1)
+            cv2.line(combo, (0, _CFG.near_top), (w, _CFG.near_top), (255, 255, 0), 1)
+            color = _COLOR_FAIL if ("STOP" in st or "OFF" in st) else _COLOR_PASS
+            hud_text = f"{st} err={err:+.0f} d={dist}cm f={flt} c={conf:.2f} P=({pwm_l},{pwm_r})"
+            cv2.putText(
+                combo,
+                hud_text[:80],
+                (8, _TEXT_HUD_LINE_1_Y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                color,
+                1,
+            )
+            if warn:
+                cv2.putText(
+                    combo,
+                    warn[:32],
+                    (8, _LINE_HUD_WARN_Y),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45,
+                    _COLOR_WARN,
+                    1,
+                )
+
+            quality = max(_MIN_JPEG_Q, min(_MAX_JPEG_Q, int(jpeg_quality)))
+            ok, buf = cv2.imencode(".jpg", combo, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+            if not ok:
+                return None
+            self._last_jpeg = bytes(buf)
+            self._last_ts = now
+            return self._last_jpeg
 
 
-def update_state(**fields: Any) -> None:
-    """Thread-safe partial update of shared HUD telemetry STATE."""
+RENDER_CACHE = HudRenderCache()
+
+
+def _extract_render_inputs(
+    override: Mapping[str, object] | None = None,
+) -> tuple[
+    NDArray[np.uint8] | None,
+    NDArray[np.uint8] | None,
+    str,
+    str,
+    int,
+    str,
+    int,
+    int,
+    float,
+    float,
+]:
+    if override is not None:
+        raw_frame = override.get("frame")
+        raw_mask = override.get("mask")
+        frame_arr = raw_frame.copy() if isinstance(raw_frame, np.ndarray) else None
+        mask_arr = raw_mask.copy() if isinstance(raw_mask, np.ndarray) else None
+        return (
+            frame_arr,
+            mask_arr,
+            str(override.get("status", "")),
+            str(override.get("lighting_warning", "")),
+            int(str(override.get("dist", 0))),
+            str(override.get("fault", FaultState.OK)),
+            int(str(override.get("pwm_l", 0))),
+            int(str(override.get("pwm_r", 0))),
+            float(str(override.get("confidence", 0.0))),
+            float(str(override.get("err", 0.0))),
+        )
     with _STATE_LOCK:
-        for key, value in fields.items():
+        raw_frame = STATE["frame"]
+        raw_mask = STATE["mask"]
+        return (
+            None if raw_frame is None else raw_frame.copy(),
+            None if raw_mask is None else raw_mask.copy(),
+            str(STATE["status"]),
+            str(STATE["lighting_warning"]),
+            int(STATE["dist"]),
+            str(STATE["fault"]),
+            int(STATE["pwm_l"]),
+            int(STATE["pwm_r"]),
+            float(STATE["confidence"]),
+            float(STATE["err"]),
+        )
+
+
+def update_state(**kwargs: object) -> None:
+    """Atomically update one or more fields in the shared HUD telemetry dictionary."""
+    with _STATE_LOCK:
+        for key, value in kwargs.items():
             if key in STATE:
                 STATE[key] = value  # type: ignore[literal-required]
 
 
-def snapshot_state() -> HudState:
-    """Return a consistent snapshot of shared HUD telemetry STATE."""
+def snapshot_state() -> HudSnapshot:
+    """Return thread-safe JSON-serializable telemetry snapshot."""
     with _STATE_LOCK:
-        return dict(STATE)  # type: ignore[return-value]
+        return {
+            "err": STATE["err"],
+            "curvature_px": STATE["curvature_px"],
+            "confidence": STATE["confidence"],
+            "status": STATE["status"],
+            "reason": STATE["reason"],
+            "lighting_warning": STATE["lighting_warning"],
+            "dist": STATE["dist"],
+            "fault": STATE["fault"],
+            "pwm_l": STATE["pwm_l"],
+            "pwm_r": STATE["pwm_r"],
+            "connected": STATE["connected"],
+        }
 
 
 def render_hud_jpeg(
-    state: HudState = STATE,
-    cfg: RobotConfig = _CFG,
-    min_interval_s: float = 0.0,
-    jpeg_quality: int = 60,
+    state: Mapping[str, object] | None = None,
+    min_interval_s: float = _CFG.hud_min_interval_s,
+    jpeg_quality: int = _CFG.hud_jpeg_quality,
+    *,
+    cache: HudRenderCache = RENDER_CACHE,
 ) -> bytes | None:
-    """Compose side-by-side camera + green mask HUD image and encode as JPEG bytes."""
-    global _LAST_JPEG, _LAST_JPEG_TS, _HUD_BUF, _HUD_BUF_SHAPE
-    snap = snapshot_state() if state is STATE else state
-    f = snap["frame"]
-    if f is None:
-        return None
-    now = time.monotonic()
-    with _JPEG_CACHE_LOCK:
-        if (
-            min_interval_s > 0.0
-            and _LAST_JPEG is not None
-            and (now - _LAST_JPEG_TS) < min_interval_s
-        ):
-            return _LAST_JPEG
-
-        w, h = cfg.width, cfg.height
-        if _HUD_BUF is None or (h, w) != _HUD_BUF_SHAPE:
-            _HUD_BUF = np.empty((h, w * 2, 3), dtype=np.uint8)
-            _HUD_BUF_SHAPE = (h, w)
-        img = _HUD_BUF
-        left = img[:, :w]
-        right = img[:, w:]
-        if f.shape[0] == h and f.shape[1] == w:
-            np.copyto(left, f)
-        else:
-            cv2.resize(f, (w, h), dst=left)
-        cv2.line(left, (w // 2, 0), (w // 2, h), (255, 255, 0), 1)
-        for y in (cfg.far_top, cfg.near_top, cfg.near_bot - 1):
-            cv2.line(left, (0, y), (w, y), (0, 200, 255), 1)
-        m = snap["mask"]
-        if m is not None:
-            m_resized = m if (m.shape[0] == h and m.shape[1] == w) else cv2.resize(m, (w, h))
-            cv2.cvtColor(m_resized, cv2.COLOR_GRAY2BGR, dst=right)
-        else:
-            right.fill(0)
-        warn_txt = f" [{snap['lighting_warning']}]" if snap.get("lighting_warning") else ""
-        cv2.putText(
-            img,
-            (snap["status"] + warn_txt)[:58],
-            (4, 16),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.45,
-            (0, 255, 0),
-            1,
-        )
-        cv2.putText(
-            img,
-            f"err={snap['err']:+.0f}px  conf={snap['confidence']:.2f}  "
-            f"dist={snap['dist']}cm  {snap['fault']}",
-            (4, h - 8),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.44,
-            (0, 255, 255),
-            1,
-        )
-        q = max(10, min(95, int(jpeg_quality)))
-        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, q])
-        if not ok:
-            return None
-        data = jpg.tobytes()
-        _LAST_JPEG = data
-        _LAST_JPEG_TS = now
-        return data
+    """Encode side-by-side live frame + green HSV mask overlay into throttled JPEG bytes."""
+    return cache.render(state=state, min_interval_s=min_interval_s, jpeg_quality=jpeg_quality)
 
 
 class HudHandler(BaseHTTPRequestHandler):
-    """Read-only HTTP HUD handler for /, /stream MJPEG, and /status.json."""
+    """Read-only HTTP request handler enforcing header auth, rate limits, and security headers."""
 
     auth_token: str | None = None
-    jpeg_quality: int = 60
-    max_conns_per_ip: int = 4
-    _conn_lock = threading.Lock()
-    _ip_conns: dict[str, int] = {}
-    _active_streams: int = 0
+    max_conns_per_ip: int = 8
+    rate_window_s: float = 10.0
+    max_requests_per_window: int = 120
+    max_tracked_ips: int = 1024
+    jpeg_quality: int = _CFG.hud_jpeg_quality
+    _conn_lock: ClassVar[threading.Lock] = threading.Lock()
+    _ip_conns: ClassVar[dict[str, int]] = {}
+    _ip_requests: ClassVar[OrderedDict[str, deque[float]]] = OrderedDict()
+    _active_streams: ClassVar[int] = 0
 
     def setup(self) -> None:
+        """Apply socket timeout before handling client requests."""
         self.request.settimeout(5.0)
         super().setup()
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        return
+    def log_message(self, _format: str, *_args: object) -> None:
+        """Suppress noisy BaseHTTPRequestHandler stderr logging."""
 
     @classmethod
     def has_active_streams(cls) -> bool:
@@ -172,12 +294,16 @@ class HudHandler(BaseHTTPRequestHandler):
         with cls._conn_lock:
             return cls._active_streams > 0
 
+    @classmethod
+    def reset_limits(cls) -> None:
+        """Clear connection and request rate tracking tables (primarily for tests)."""
+        with cls._conn_lock:
+            cls._ip_conns.clear()
+            cls._ip_requests.clear()
+            cls._active_streams = 0
+
     def _send_common_headers(self) -> None:
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'none'; style-src 'self'; "
-            "img-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
-        )
+        self.send_header("Content-Security-Policy", _CSP_HEADER)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -185,24 +311,36 @@ class HudHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
 
     def _is_authorized(self) -> bool:
+        """Authenticate using HTTP headers only (Bearer or X-HUD-Token; never query params)."""
         if not self.auth_token:
             return True
         hdr = self.headers.get("Authorization", "")
         if hdr.startswith("Bearer ") and hmac.compare_digest(hdr[7:], self.auth_token):
             return True
         x_tok = self.headers.get("X-HUD-Token", "")
-        if x_tok and hmac.compare_digest(x_tok, self.auth_token):
-            return True
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        tok = q.get("token", [""])[0]
-        return bool(tok) and hmac.compare_digest(tok, self.auth_token)
+        return bool(x_tok) and hmac.compare_digest(x_tok, self.auth_token)
 
     def _acquire_ip_slot(self) -> bool:
         ip = self.client_address[0]
+        now = time.monotonic()
+        cutoff = now - self.rate_window_s
         with self._conn_lock:
             cur = self._ip_conns.get(ip, 0)
             if cur >= self.max_conns_per_ip:
                 return False
+            history = self._ip_requests.get(ip)
+            if history is None:
+                while len(self._ip_requests) >= self.max_tracked_ips:
+                    self._ip_requests.popitem(last=False)
+                history = deque()
+                self._ip_requests[ip] = history
+            else:
+                self._ip_requests.move_to_end(ip)
+            while history and history[0] < cutoff:
+                history.popleft()
+            if len(history) >= self.max_requests_per_window:
+                return False
+            history.append(now)
             self._ip_conns[ip] = cur + 1
             return True
 
@@ -215,157 +353,205 @@ class HudHandler(BaseHTTPRequestHandler):
             else:
                 self._ip_conns[ip] = cur - 1
 
-    def _method_not_allowed(self) -> None:
-        self.send_response(405)
+    def _send_payload(
+        self,
+        status: int,
+        content_type: str,
+        body: bytes,
+        send_body: bool,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.send_response(status)
         self._send_common_headers()
-        self.send_header("Allow", "GET, HEAD")
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        if extra_headers:
+            for key, val in extra_headers.items():
+                self.send_header(key, val)
+        self.send_header("Content-Type", content_type)
         self.end_headers()
-        self.wfile.write(b"Method Not Allowed")
+        if send_body:
+            self.wfile.write(body)
 
-    do_POST = _method_not_allowed
-    do_PUT = _method_not_allowed
-    do_DELETE = _method_not_allowed
-    do_PATCH = _method_not_allowed
-    do_OPTIONS = _method_not_allowed
+    def _serve_stream(self, send_body: bool) -> None:
+        self.send_response(HTTPStatus.OK)
+        self._send_common_headers()
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.end_headers()
+        if not send_body:
+            return
+        with self._conn_lock:
+            type(self)._active_streams += 1
+        try:
+            while True:
+                jpg = render_hud_jpeg(
+                    min_interval_s=_CFG.hud_min_interval_s, jpeg_quality=self.jpeg_quality
+                )
+                if jpg:
+                    self.wfile.write(
+                        b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                        + str(len(jpg)).encode("ascii")
+                        + b"\r\n\r\n"
+                        + jpg
+                        + b"\r\n"
+                    )
+                    self.wfile.flush()
+                time.sleep(_CFG.hud_min_interval_s)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            pass
+        finally:
+            with self._conn_lock:
+                type(self)._active_streams = max(0, type(self)._active_streams - 1)
 
-    def do_HEAD(self) -> None:  # noqa: N802
+    def _serve_status(self, send_body: bool) -> None:
+        snap = snapshot_state()
+        payload = json.dumps(
+            {
+                "status": snap["status"],
+                "reason": snap.get("reason", ""),
+                "lighting_warning": snap.get("lighting_warning", ""),
+                "err": round(float(snap["err"]), 2),
+                "curvature_px": round(float(snap.get("curvature_px", 0.0)), 2),
+                "confidence": snap["confidence"],
+                "dist_cm": snap["dist"],
+                "fault": snap["fault"],
+                "pwm_l": snap["pwm_l"],
+                "pwm_r": snap["pwm_r"],
+                "connected": snap["connected"],
+            }
+        ).encode("utf-8")
+        self._send_payload(HTTPStatus.OK, "application/json; charset=utf-8", payload, send_body)
+
+    def _method_not_allowed(self) -> None:
+        self._send_payload(
+            HTTPStatus.METHOD_NOT_ALLOWED,
+            "text/plain; charset=utf-8",
+            b"Method Not Allowed",
+            True,
+            extra_headers={"Allow": "GET, HEAD"},
+        )
+
+    def do_POST(self) -> None:
+        """Reject HTTP POST with 405 Method Not Allowed."""
+        self._method_not_allowed()
+
+    def do_PUT(self) -> None:
+        """Reject HTTP PUT with 405 Method Not Allowed."""
+        self._method_not_allowed()
+
+    def do_DELETE(self) -> None:
+        """Reject HTTP DELETE with 405 Method Not Allowed."""
+        self._method_not_allowed()
+
+    def do_PATCH(self) -> None:
+        """Reject HTTP PATCH with 405 Method Not Allowed."""
+        self._method_not_allowed()
+
+    def do_OPTIONS(self) -> None:
+        """Reject HTTP OPTIONS with 405 Method Not Allowed."""
+        self._method_not_allowed()
+
+    def do_HEAD(self) -> None:
+        """Serve HTTP HEAD responses with security headers and empty body."""
         self._handle_get(send_body=False)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
+        """Serve HTTP GET telemetry, stylesheet, HTML view, or MJPEG stream."""
         self._handle_get(send_body=True)
 
     def _handle_get(self, send_body: bool) -> None:
         if not self._acquire_ip_slot():
-            self.send_response(429)
-            self._send_common_headers()
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            if send_body:
-                self.wfile.write(b"Too many concurrent connections")
+            self._send_payload(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                "text/plain; charset=utf-8",
+                b"Too many concurrent connections or requests",
+                send_body,
+                extra_headers={"Retry-After": "1"},
+            )
             return
         try:
             if not self._is_authorized():
-                self.send_response(401)
-                self._send_common_headers()
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.end_headers()
-                if send_body:
-                    self.wfile.write(b"Unauthorized")
+                self._send_payload(
+                    HTTPStatus.UNAUTHORIZED, "text/plain; charset=utf-8", b"Unauthorized", send_body
+                )
                 return
-
             path = urllib.parse.urlparse(self.path).path
             if path == "/stream":
-                self.send_response(200)
-                self._send_common_headers()
-                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-                self.end_headers()
-                if not send_body:
-                    return
-                with self._conn_lock:
-                    type(self)._active_streams += 1
-                try:
-                    while True:
-                        jpg = render_hud_jpeg(min_interval_s=0.1, jpeg_quality=self.jpeg_quality)
-                        if jpg:
-                            self.wfile.write(
-                                b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                                + str(len(jpg)).encode("ascii")
-                                + b"\r\n\r\n"
-                                + jpg
-                                + b"\r\n"
-                            )
-                            self.wfile.flush()
-                        time.sleep(0.1)
-                except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
-                    pass
-                finally:
-                    with self._conn_lock:
-                        type(self)._active_streams = max(0, type(self)._active_streams - 1)
+                self._serve_stream(send_body)
             elif path == "/status.json":
-                snap = snapshot_state()
-                payload = json.dumps(
-                    {
-                        "status": snap["status"],
-                        "reason": snap.get("reason", ""),
-                        "lighting_warning": snap.get("lighting_warning", ""),
-                        "err": round(snap["err"], 2),
-                        "curvature_px": round(snap.get("curvature_px", 0.0), 2),
-                        "confidence": snap["confidence"],
-                        "dist_cm": snap["dist"],
-                        "fault": snap["fault"],
-                        "pwm_l": snap["pwm_l"],
-                        "pwm_r": snap["pwm_r"],
-                        "connected": snap["connected"],
-                    }
-                ).encode("utf-8")
-                self.send_response(200)
-                self._send_common_headers()
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.end_headers()
-                if send_body:
-                    self.wfile.write(payload)
+                self._serve_status(send_body)
             elif path == "/hud.css":
-                css = (
-                    b"body{background:#111;color:#eee;text-align:center;font-family:sans-serif;margin:1rem}"
-                    b"img{width:95%;max-width:960px;border:1px solid #334;border-radius:8px}"
-                )
-                self.send_response(200)
-                self._send_common_headers()
-                self.send_header("Content-Type", "text/css; charset=utf-8")
-                self.end_headers()
-                if send_body:
-                    self.wfile.write(css)
+                self._send_payload(HTTPStatus.OK, "text/css; charset=utf-8", _HUD_CSS, send_body)
             elif path in ("/", "/index.html"):
-                page = (
-                    b"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-                    b"<title>4WD Robot HUD</title>"
-                    b"<link rel='stylesheet' href='/hud.css'></head><body>"
-                    b"<h3>4WD Green Line Robot - Read-Only Live HUD (camera | green mask)</h3>"
-                    b"<img src='/stream' alt='Live robot camera and green HSV mask'></body></html>"
-                )
-                self.send_response(200)
-                self._send_common_headers()
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.end_headers()
-                if send_body:
-                    self.wfile.write(page)
+                self._send_payload(HTTPStatus.OK, "text/html; charset=utf-8", _HUD_HTML, send_body)
             else:
-                self.send_response(404)
-                self._send_common_headers()
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.end_headers()
-                if send_body:
-                    self.wfile.write(b"Not found")
+                self._send_payload(
+                    HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found", send_body
+                )
         finally:
             self._release_ip_slot()
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _configure_tls(srv: ThreadingHTTPServer, tls_cert: str | None, tls_key: str | None) -> bool:
+    if not tls_cert and not tls_key:
+        return False
+    if not (tls_cert and tls_key):
+        sys.exit("Both --hud-tls-cert and --hud-tls-key are required to enable HUD TLS.")
+    cert_path = pathlib.Path(tls_cert)
+    key_path = pathlib.Path(tls_key)
+    if not cert_path.is_file() or not key_path.is_file():
+        sys.exit("HUD TLS certificate or key file does not exist.")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    return True
 
 
 def start_hud_server(
     port: int,
     host: str = _CFG.web_host,
     token: str | None = None,
-    jpeg_quality: int = 60,
+    *,
+    jpeg_quality: int = _CFG.hud_jpeg_quality,
+    tls_cert: str | None = None,
+    tls_key: str | None = None,
 ) -> ThreadingHTTPServer:
-    """Start daemon HTTP HUD server; fails closed on non-loopback without token."""
-    if host not in _LOOPBACK_HOSTS and not token:
+    """Start daemon HTTP/HTTPS HUD server; fails closed on non-loopback without token."""
+    is_loopback = _is_loopback_host(host)
+    if not is_loopback and not token:
         raise ValueError(
-            f"Refusing unauthenticated non-loopback HUD bind on {host!r}; "
-            "supply --hud-token or HUD_TOKEN."
+            f"Refusing to expose HUD on non-loopback host {host!r} without --hud-token / HUD_TOKEN."
         )
     HudHandler.auth_token = token
-    HudHandler.jpeg_quality = jpeg_quality
+    HudHandler.jpeg_quality = max(_MIN_JPEG_Q, min(_MAX_JPEG_Q, int(jpeg_quality)))
     ThreadingHTTPServer.daemon_threads = True
     try:
         srv = ThreadingHTTPServer((host, port), HudHandler)
     except OSError as exc:
-        LOG.error("Cannot bind HUD server on %s:%d (%s)", host, port, exc)
-        raise SystemExit(f"HUD port {port} on {host} unavailable: {exc}") from exc
+        sys.exit(f"Cannot bind HUD server on {host}:{port} ({exc})")
+
+    use_tls = _configure_tls(srv, tls_cert, tls_key)
+    if not is_loopback and not use_tls:
+        LOG.warning(
+            "HUD bound to non-loopback host %s over plain HTTP; use TLS or VPN on untrusted LANs.",
+            host,
+        )
+
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    scheme = "https" if use_tls else "http"
     LOG.info(
-        "Live HUD server listening at http://%s:%d (auth=%s)",
+        "Read-only HUD running on %s://%s:%d/ (auth=%s)",
+        scheme,
         host,
-        port,
-        "enabled" if token else "loopback",
+        srv.server_address[1],
+        "on" if token else "off",
     )
     return srv

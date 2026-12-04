@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import contextlib
-import glob
 import logging
+import pathlib
 import re
 import sys
 import time
-from typing import Any
+from typing import Protocol, Self
 
 from robot.config import RobotConfig, validate_serial_port
 from robot.control import clamp_pwm
+from robot.enums import FaultState
 
 try:
     import serial
@@ -23,6 +24,15 @@ __all__ = ["DummyUno", "Uno", "parse_uno_line", "serial"]
 _DIST_RE = re.compile(r"^D,(-?\d{1,4})(?:,([A-Z0-9_]{2,24}))?$")
 _LATCH_RE = re.compile(r"^ERR,LATCHED,([A-Z0-9_]{2,24})$")
 _CFG = RobotConfig()
+_MAX_VALID_CM = 400
+_MAX_LINE_LEN = 64
+_MAX_WATCHDOG_MS = 500
+_MAX_RX_BUF = 256
+_MAX_PARSE_ERRORS = 5
+_HANDSHAKE_ATTEMPTS = 3
+_INITIAL_DIST_CM = 200
+_SERIAL_BAUD = 115200
+_HANDSHAKE_SETTLE_S = 2.2
 
 
 def parse_uno_line(line: str) -> tuple[int | None, str | None]:
@@ -30,14 +40,13 @@ def parse_uno_line(line: str) -> tuple[int | None, str | None]:
     if not isinstance(line, str):
         return None, None
     clean = line.strip()
-    if not clean or len(clean) > 64:
+    if not clean or len(clean) > _MAX_LINE_LEN:
         return None, None
     m_dist = _DIST_RE.match(clean)
     if m_dist:
         val = int(m_dist.group(1))
-        if -1 <= val <= 400:
-            state = m_dist.group(2) if m_dist.group(2) else None
-            return val, state
+        if -1 <= val <= _MAX_VALID_CM:
+            return val, m_dist.group(2) or None
         return None, None
     m_latch = _LATCH_RE.match(clean)
     if m_latch:
@@ -45,64 +54,105 @@ def parse_uno_line(line: str) -> tuple[int | None, str | None]:
     return None, None
 
 
+class SerialPortLike(Protocol):
+    """Minimal subset of pyserial.Serial used by Uno and unit-test doubles."""
+
+    in_waiting: int
+
+    def reset_input_buffer(self) -> None:
+        """Clear pending unread serial input bytes."""
+
+    def write(self, _data: bytes) -> int | None:
+        """Write raw serial payload bytes."""
+
+    def read(self, size: int = 1) -> bytes:
+        """Read up to size bytes from serial input."""
+
+    def readline(self) -> bytes:
+        """Read one newline-terminated serial response."""
+
+    def close(self) -> None:
+        """Close underlying serial transport."""
+
+
+def _resolve_port_path(port: str) -> str:
+    validated_port = validate_serial_port(port)
+    dev_dir = pathlib.Path("/dev")
+    ports = (
+        sorted(
+            [str(p) for p in dev_dir.glob("ttyACM*")] + [str(p) for p in dev_dir.glob("ttyUSB*")]
+        )
+        if validated_port == "auto"
+        else [validated_port]
+    )
+    if not ports:
+        sys.exit(
+            "Arduino not found. Check the USB cable (or run with --dry-run for vision testing)."
+        )
+    return ports[0]
+
+
+def _perform_handshake(ser: SerialPortLike, port_name: str) -> None:
+    time.sleep(_HANDSHAKE_SETTLE_S)
+    ser.reset_input_buffer()
+    reply = ""
+    for attempt in range(_HANDSHAKE_ATTEMPTS):
+        ser.write(b"P\n")
+        reply = ser.readline().decode(errors="ignore").strip()
+        if reply == "PONG":
+            LOG.info("Arduino %s handshake reply: %s", port_name, reply)
+            return
+        LOG.warning("Arduino %s handshake attempt %d got %r", port_name, attempt + 1, reply)
+        time.sleep(0.1)
+    with contextlib.suppress(OSError):
+        ser.close()
+    sys.exit(f"Arduino handshake failed on {port_name} (expected PONG, got {reply!r}).")
+
+
 class Uno:
     """115200-baud USB serial client for the Arduino Uno motor & ultrasonic safety slave."""
 
     def __init__(self, port: str = "auto", cfg: RobotConfig = _CFG) -> None:
+        """Open validated serial port and verify P/PONG handshake with the Arduino Uno."""
         if serial is None:
             sys.exit(
                 "pyserial is not installed. Run: pip install -r pi/requirements.txt "
                 "(or use --dry-run)."
             )
-        validated_port = validate_serial_port(port)
-        ports = (
-            sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
-            if validated_port == "auto"
-            else [validated_port]
-        )
-        if not ports:
-            sys.exit(
-                "Arduino not found. Check the USB cable (or run with --dry-run for vision testing)."
-            )
+        chosen_port = _resolve_port_path(port)
         self.cfg = cfg
-        self.ser: Any = serial.Serial(ports[0], 115200, timeout=0.05)
-        time.sleep(2.2)
-        self.ser.reset_input_buffer()
-        reply = ""
-        for attempt in range(3):
-            self.ser.write(b"P\n")
-            reply = self.ser.readline().decode(errors="ignore").strip()
-            if reply == "PONG":
-                break
-            LOG.warning("Arduino %s handshake attempt %d got %r", ports[0], attempt + 1, reply)
-            time.sleep(0.1)
-        if reply != "PONG":
-            with contextlib.suppress(OSError):
-                self.ser.close()
-            sys.exit(f"Arduino handshake failed on {ports[0]} (expected PONG, got {reply!r}).")
-        LOG.info("Arduino %s handshake reply: %s", ports[0], reply)
-        self.dist = 200
-        self.fault_state = "OK"
+        self.ser: SerialPortLike = serial.Serial(chosen_port, _SERIAL_BAUD, timeout=0.05)
+        _perform_handshake(self.ser, chosen_port)
+        self.dist = _INITIAL_DIST_CM
+        self.fault_state: str = FaultState.OK
         self.connected = True
         self._rx_buf = ""
         self._parse_errors = 0
+
+    def __enter__(self) -> Self:
+        """Enter context manager returning active serial client."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Ensure motors stop and serial port closes cleanly on context exit."""
+        self.close()
 
     def _safe_write(self, payload: bytes) -> bool:
         if not self.connected:
             return False
         try:
             self.ser.write(payload)
-            return True
         except OSError as exc:
             LOG.error("Serial write failed (%s); latching SERIAL_DISCONNECTED", exc)
             self.connected = False
-            self.fault_state = "SERIAL_DISCONNECTED"
+            self.fault_state = FaultState.SERIAL_DISCONNECTED
             return False
+        return True
 
     def move(self, left: float, right: float, ms: int | None = None) -> None:
         """Send clamped motor pulse within 1..500 ms Arduino watchdog."""
         dur = self.cfg.cmd_ms if ms is None else ms
-        dur = max(1, min(500, int(dur)))
+        dur = max(1, min(_MAX_WATCHDOG_MS, int(dur)))
         l_pwm = clamp_pwm(left, min_pwm=self.cfg.min_pwm, max_pwm=self.cfg.max_pwm)
         r_pwm = clamp_pwm(right, min_pwm=self.cfg.min_pwm, max_pwm=self.cfg.max_pwm)
         self._safe_write(f"M,{l_pwm},{r_pwm},{dur}\n".encode("ascii"))
@@ -114,7 +164,7 @@ class Uno:
     def estop(self) -> None:
         """Send latched emergency-stop command."""
         self._safe_write(b"E\n")
-        self.fault_state = "FAULT_ESTOP"
+        self.fault_state = FaultState.ESTOP
 
     def reset_fault(self) -> bool:
         """Request explicit fault reset; succeeds only if Arduino sensor check passes."""
@@ -123,47 +173,47 @@ class Uno:
         try:
             reply = self.ser.readline().decode(errors="ignore").strip()
             if reply.startswith("OK,RESET"):
-                self.fault_state = "OK"
+                self.fault_state = FaultState.OK
                 return True
         except OSError:
             self.connected = False
-            self.fault_state = "SERIAL_DISCONNECTED"
+            self.fault_state = FaultState.SERIAL_DISCONNECTED
         return False
+
+    def _consume_line(self, clean: str) -> None:
+        dist_val, state_val = parse_uno_line(clean)
+        if dist_val is None and state_val is None:
+            self._parse_errors += 1
+            LOG.warning("Ignoring malformed Arduino line (%d): %r", self._parse_errors, clean[:64])
+            if self._parse_errors >= _MAX_PARSE_ERRORS:
+                LOG.error("Repeated malformed Arduino lines; commanding safe stop")
+                self.stop()
+                self.fault_state = FaultState.SERIAL_PARSE_ERROR
+            return
+        self._parse_errors = 0
+        if dist_val is not None:
+            self.dist = dist_val
+        if state_val is not None:
+            self.fault_state = state_val
 
     def poll(self) -> None:
         """Query distance and fault state from Arduino and validate response."""
         if not self._safe_write(b"D\n"):
             return
         try:
-            n_bytes = max(200, int(getattr(self.ser, "in_waiting", 0)))
+            n_bytes = max(_INITIAL_DIST_CM, int(getattr(self.ser, "in_waiting", 0)))
             raw = self.ser.read(n_bytes).decode(errors="ignore")
             if raw:
-                self._rx_buf = (self._rx_buf + raw)[-256:]
+                self._rx_buf = (self._rx_buf + raw)[-_MAX_RX_BUF:]
             while "\n" in self._rx_buf:
                 line, self._rx_buf = self._rx_buf.split("\n", 1)
                 clean = line.strip()
-                if not clean:
-                    continue
-                dist_val, state_val = parse_uno_line(clean)
-                if dist_val is None and state_val is None:
-                    self._parse_errors += 1
-                    LOG.warning(
-                        "Ignoring malformed Arduino line (%d): %r", self._parse_errors, clean[:64]
-                    )
-                    if self._parse_errors >= 5:
-                        LOG.error("Repeated malformed Arduino lines; commanding safe stop")
-                        self.stop()
-                        self.fault_state = "SERIAL_PARSE_ERROR"
-                else:
-                    self._parse_errors = 0
-                if dist_val is not None:
-                    self.dist = dist_val
-                if state_val is not None:
-                    self.fault_state = state_val
+                if clean:
+                    self._consume_line(clean)
         except OSError as exc:
             LOG.error("Serial read failed (%s); latching SERIAL_DISCONNECTED", exc)
             self.connected = False
-            self.fault_state = "SERIAL_DISCONNECTED"
+            self.fault_state = FaultState.SERIAL_DISCONNECTED
 
     def close(self) -> None:
         """Stop motors cleanly and close serial port."""
@@ -182,26 +232,37 @@ class DummyUno:
     """No-op Arduino stub for --dry-run vision & HUD calibration without hardware."""
 
     def __init__(self) -> None:
-        self.dist = 200
-        self.fault_state = "OK"
+        """Initialize nominal clear distance and connected status without hardware I/O."""
+        self.dist = _INITIAL_DIST_CM
+        self.fault_state: str = FaultState.OK
         self.connected = True
         LOG.info("DummyUno active (--dry-run: serial motor output disabled)")
 
+    def __enter__(self) -> Self:
+        """Enter context manager returning no-op controller."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Exit context manager cleanly."""
+        self.close()
+
     def move(self, left: float, right: float, ms: int | None = None) -> None:
-        pass
+        """Ignore motor command in dry-run mode."""
 
     def stop(self) -> None:
-        pass
+        """Ignore stop command in dry-run mode."""
 
     def estop(self) -> None:
-        self.fault_state = "FAULT_ESTOP"
+        """Record latched E-stop in dry-run telemetry state."""
+        self.fault_state = FaultState.ESTOP
 
     def reset_fault(self) -> bool:
-        self.fault_state = "OK"
+        """Clear simulated fault state immediately in dry-run mode."""
+        self.fault_state = FaultState.OK
         return True
 
     def poll(self) -> None:
-        pass
+        """No-op poll in dry-run mode."""
 
     def close(self) -> None:
-        pass
+        """No-op close in dry-run mode."""

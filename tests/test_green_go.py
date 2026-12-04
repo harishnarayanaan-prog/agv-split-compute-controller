@@ -24,7 +24,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "pi"))
 
 import green_go  # noqa: E402
-import robot.serial_link as serial_link  # noqa: E402
+from robot import serial_link  # noqa: E402
 from robot.config import RobotConfig, load_config, validate_camera_source, validate_serial_port  # noqa: E402
 from robot.control import PidController  # noqa: E402
 from robot.hud import STATE, start_hud_server  # noqa: E402
@@ -75,7 +75,7 @@ class VisionAndControlTests(unittest.TestCase):
                 validate_camera_source(bad_cam)
 
         with self.assertRaises(ValueError):
-            start_hud_server(8080, host="0.0.0.0", token=None)  # noqa: S104
+            start_hud_server(8080, host="0.0.0.0", token=None)
         with (
             mock.patch("robot.hud.ThreadingHTTPServer", side_effect=OSError("Address in use")),
             self.assertRaises(SystemExit),
@@ -239,7 +239,7 @@ class VisionAndControlTests(unittest.TestCase):
         assert jpg is not None
         self.assertTrue(jpg.startswith(b"\xff\xd8"))
 
-        test_tok = "secret123"  # noqa: S105
+        test_tok = "secret123"
         green_go.Handler.auth_token = test_tok
         green_go.Handler._ip_conns.clear()
         ThreadingHTTPServer.daemon_threads = True
@@ -248,14 +248,15 @@ class VisionAndControlTests(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             with self.assertRaises(urllib.error.HTTPError) as unauth:
-                urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json", timeout=3)  # noqa: S310
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json", timeout=3)
             self.assertEqual(unauth.exception.code, 401)
+            unauth.exception.close()
 
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/status.json",
                 headers={"Authorization": f"Bearer {test_tok}"},
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=3) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
                 self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
@@ -263,62 +264,79 @@ class VisionAndControlTests(unittest.TestCase):
                 self.assertEqual(data["dist_cm"], 85)
                 self.assertEqual(data["fault"], "OK")
 
+            # Query-string ?token= must be rejected to prevent secret leakage in logs/URLs
+            with self.assertRaises(urllib.error.HTTPError) as query_tok_err:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/?token={test_tok}", timeout=3)
+            self.assertEqual(query_tok_err.exception.code, 401)
+            query_tok_err.exception.close()
+
+            hdr_auth = {"X-HUD-Token": test_tok}
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/?token={test_tok}", timeout=3
-            ) as resp:  # noqa: S310
+                urllib.request.Request(f"http://127.0.0.1:{port}/", headers=hdr_auth), timeout=3
+            ) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertIn("style-src 'self'", resp.headers.get("Content-Security-Policy", ""))
                 self.assertIn("/stream", resp.read().decode("utf-8"))
 
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/hud.css?token={test_tok}", timeout=3
-            ) as resp:  # noqa: S310
+                urllib.request.Request(f"http://127.0.0.1:{port}/hud.css", headers=hdr_auth),
+                timeout=3,
+            ) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertIn("max-width:960px", resp.read().decode("utf-8"))
 
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/stream?token={test_tok}", timeout=3
-            ) as resp:  # noqa: S310
+                urllib.request.Request(f"http://127.0.0.1:{port}/stream", headers=hdr_auth),
+                timeout=3,
+            ) as resp:
                 chunk = resp.read(4096)
                 self.assertIn(b"Content-Type: image/jpeg", chunk)
                 self.assertIn(b"\xff\xd8", chunk)
 
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/status.json?token={test_tok}", timeout=3
-            ) as resp:  # noqa: S310
+                urllib.request.Request(f"http://127.0.0.1:{port}/status.json", headers=hdr_auth),
+                timeout=3,
+            ) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
 
             head_req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/status.json?token={test_tok}",
-                method="HEAD",
+                f"http://127.0.0.1:{port}/status.json", headers=hdr_auth, method="HEAD"
             )
-            with urllib.request.urlopen(head_req, timeout=3) as resp:  # noqa: S310
+            with urllib.request.urlopen(head_req, timeout=3) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.read(), b"")
 
             post_req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/status.json?token={test_tok}",
+                f"http://127.0.0.1:{port}/status.json",
+                headers=hdr_auth,
                 data=b"{}",
                 method="POST",
             )
             with self.assertRaises(urllib.error.HTTPError) as m405:
-                urllib.request.urlopen(post_req, timeout=3)  # noqa: S310
+                urllib.request.urlopen(post_req, timeout=3)
             self.assertEqual(m405.exception.code, 405)
+            m405.exception.close()
 
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(
-                    f"http://127.0.0.1:{port}/unknown?token={test_tok}", timeout=3
-                )  # noqa: S310
+                    urllib.request.Request(f"http://127.0.0.1:{port}/unknown", headers=hdr_auth),
+                    timeout=3,
+                )
             self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
 
             # Rate-limit check when IP connection table is above cap
             green_go.Handler._ip_conns["127.0.0.1"] = 99
             with self.assertRaises(urllib.error.HTTPError) as rl:
                 urllib.request.urlopen(
-                    f"http://127.0.0.1:{port}/status.json?token={test_tok}", timeout=3
-                )  # noqa: S310
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{port}/status.json", headers=hdr_auth
+                    ),
+                    timeout=3,
+                )
             self.assertEqual(rl.exception.code, 429)
+            rl.exception.close()
         finally:
             green_go.Handler._ip_conns.clear()
             green_go.Handler.auth_token = None
