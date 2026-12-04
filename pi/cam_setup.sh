@@ -4,7 +4,7 @@ set -euo pipefail
 # Lock manual webcam exposure for steady ~30 fps HSV tracking (default: Logitech C270 or first V4L2 device)
 DEV="${1:-}"
 if [ -z "$DEV" ]; then
-  DEV=$(ls /dev/v4l/by-id/*video-index0 2>/dev/null | head -n 1 || true)
+  DEV=$(find /dev/v4l/by-id -maxdepth 1 -name '*video-index0' 2>/dev/null | head -n 1 || true)
 fi
 if [ -z "$DEV" ]; then
   DEV="/dev/video0"

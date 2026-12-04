@@ -83,6 +83,15 @@ static void initOutcome(CommandOutcome* out) {
   out->reply[0] = '\0';
 }
 
+static bool parseMotorArgs(char* payload, long* l, long* r, long* dur) {
+  char* a = strtok(payload, ",");
+  char* b = strtok(nullptr, ",");
+  char* c = strtok(nullptr, ",");
+  char* extra = strtok(nullptr, ",");
+  if (!a || !b || !c || extra != nullptr) return false;
+  return parseStrictLong(a, l) && parseStrictLong(b, r) && parseStrictLong(c, dur);
+}
+
 CommandOutcome evaluateCommand(char* line_buf, int current_sonar_cm, FaultState current_fault,
                                int current_dist_cm) {
   CommandOutcome out;
@@ -125,13 +134,10 @@ CommandOutcome evaluateCommand(char* line_buf, int current_sonar_cm, FaultState 
       snprintf(out.reply, sizeof(out.reply), "ERR,LATCHED,%s", faultName(current_fault));
       return out;
     }
-    char* a = strtok(line_buf + 2, ",");
-    char* b = strtok(nullptr, ",");
-    char* c = strtok(nullptr, ",");
-    char* extra = strtok(nullptr, ",");
-    long l = 0, r = 0, dur = 0;
-    if (!a || !b || !c || extra != nullptr || !parseStrictLong(a, &l) ||
-        !parseStrictLong(b, &r) || !parseStrictLong(c, &dur)) {
+    long l = 0;
+    long r = 0;
+    long dur = 0;
+    if (!parseMotorArgs(line_buf + 2, &l, &r, &dur)) {
       out.stop_motors = true;
       snprintf(out.reply, sizeof(out.reply), "ERR,BAD_ARGS");
       return out;
