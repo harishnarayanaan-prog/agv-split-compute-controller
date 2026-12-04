@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070b12" />
+  <meta name="description" content="Split-compute 4WD green-line-following AGV pairing Raspberry Pi 4 OpenCV dual-band vision with an Arduino Uno ultrasonic safety slave and interactive browser simulator." />
+  <title>Split-Compute 4WD Green-Line AGV | Vision &amp; Safety Controller</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23070b12'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%2322c55e'/%3E%3C/svg%3E" />
+  <link rel="preload" as="image" href="images/assembled-hardware.jpg" fetchpriority="high" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="wrap header-bar">
+      <div class="brand-lockup">
+        <span class="status-led" aria-hidden="true"></span>
+        <strong>AGV SPLIT-COMPUTE</strong>
+        <span class="badge">PI 4 + ARDUINO UNO</span>
+      </div>
+      <nav class="main-nav" aria-label="Primary navigation">
+        <a href="#simulator">Live Simulator</a>
+        <a href="#pipeline">Sense-Think-Act</a>
+        <a href="#hardware">Hardware Build</a>
+        <a href="#benchmarks">Verification</a>
+        <a class="cta-link" href="https://github.com/harishnarayanaan-prog/agv-split-compute-controller" target="_blank" rel="noopener noreferrer">Source Code ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="wrap hero-grid" aria-labelledby="hero-heading">
+      <div class="hero-copy">
+        <span class="kicker">EMBEDDED AUTONOMOUS ROBOTICS · PHYSICAL SAFETY</span>
+        <h1 id="hero-heading">Split-Compute 4WD Green-Line AGV Controller</h1>
+        <p class="hero-lead">
+          A dual-tier mobile robot controller coupling <strong>Raspberry Pi 4</strong> OpenCV dual-band HSV vision with an <strong>Arduino Uno</strong> real-time safety slave (<code>500 ms</code> pulse watchdog, fail-safe <code>-1</code> sonar latch, and slew-limited L298N 4WD drive).
+        </p>
+
+        <div class="stat-strip">
+          <div class="stat-box">
+            <span class="stat-num">~1.6 ms</span>
+            <span class="stat-desc">Synthetic Vision + HUD Compute (30 FPS Camera Cap)</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-num">500 ms</span>
+            <span class="stat-desc">Hardware Serial Watchdog Cutoff</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-num">&lt; 20 cm</span>
+            <span class="stat-desc">Latched Ultrasonic Obstacle Lockout</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-num">94% Cov</span>
+            <span class="stat-desc">20+ Python/Fuzz/A11y &amp; 7 C++ Safety Tests</span>
+          </div>
+        </div>
+
+        <div class="hero-actions">
+          <a class="btn-solid" href="#simulator">Launch Interactive Simulator ↓</a>
+          <a class="btn-ghost" href="#hardware">Inspect Hardware Wiring</a>
+        </div>
+      </div>
+
+      <figure class="surface hero-photo">
+        <img src="images/assembled-hardware.jpg" alt="Assembled 4WD robot chassis with Logitech C270 webcam, HC-SR04 ultrasonic sensor, L298N driver, Raspberry Pi 4, Arduino Uno, and battery packs" width="1024" height="576" decoding="async" />
+        <figcaption>Physical 2-layer 4WD build: Logitech C270 lookahead camera above front HC-SR04 sonar, L298N H-bridge, Pi 4, Arduino Uno, and isolated dual power rails.</figcaption>
+      </figure>
+    </section>
+
+    <section id="simulator" class="wrap band">
+      <div class="band-head">
+        <div>
+          <span class="kicker">CLIENT-SIDE SIMULATION (NOT CONNECTED TO PHYSICAL ROBOT)</span>
+          <h2>Interactive Vision &amp; Safety-Latch Simulator</h2>
+        </div>
+        <p class="band-note">Runs the exact dual-band error weights (<code>0.6</code> near + <code>0.4</code> far), curve-preview slowdown, and latched <code>FAULT_OBSTACLE</code> logic locally in your browser.</p>
+      </div>
+
+      <div class="preset-strip" role="group" aria-label="Simulation presets">
+        <span>Quick Scenarios:</span>
+        <button class="chip-btn" type="button" data-preset="forward">Steady Corridor (GO)</button>
+        <button class="chip-btn" type="button" data-preset="curve">Sharp Bend Preview (SLOWDOWN)</button>
+        <button class="chip-btn" type="button" data-preset="drift">Large Lateral Drift (NUDGE)</button>
+        <button class="chip-btn" type="button" data-preset="obstacle">Obstacle &lt; 20 cm (LATCH)</button>
+        <button class="chip-btn" type="button" data-preset="lost">Missing Tape (STOP)</button>
+      </div>
+
+      <div class="sim-layout">
+        <div class="surface control-stack">
+          <label for="tapeOffset">
+            Near-Band Offset: <strong id="offsetReadout">+0 px</strong>
+          </label>
+          <input id="tapeOffset" type="range" min="-120" max="120" value="0" aria-valuemin="-120" aria-valuemax="120" aria-valuenow="0" />
+
+          <label for="tapeCurve">
+            Far-Band Lookahead Bend: <strong id="curveReadout">+0 px</strong>
+          </label>
+          <input id="tapeCurve" type="range" min="-60" max="60" value="0" aria-valuemin="-60" aria-valuemax="60" aria-valuenow="0" />
+
+          <label for="obstacleDist">
+            HC-SR04 Ultrasonic Distance: <strong id="distReadout">85 cm</strong>
+          </label>
+          <input id="obstacleDist" type="range" min="5" max="150" value="85" aria-valuemin="5" aria-valuemax="150" aria-valuenow="85" />
+
+          <div class="toggle-grid">
+            <label class="chk-label"><input id="tapePresent" type="checkbox" checked /> Green Tape Visible</label>
+            <label class="chk-label"><input id="curveSlowdownToggle" type="checkbox" checked /> Curve Slowdown</label>
+            <label class="chk-label"><input id="approachSlowdownToggle" type="checkbox" /> Approach Slowdown</label>
+          </div>
+
+          <div class="btn-row">
+            <button id="autoDemoBtn" class="chip-btn" type="button" aria-pressed="false">Auto-Drive Sweep</button>
+            <button id="webcamBtn" class="chip-btn" type="button" aria-pressed="false">Use Laptop Webcam</button>
+            <button id="resetFaultBtn" class="chip-btn" type="button">Reset Latch (R)</button>
+          </div>
+          <video id="webcamFeed" autoplay playsinline muted class="is-hidden"></video>
+
+          <div class="telemetry-panel" aria-live="polite" aria-label="Simulated robot telemetry">
+            <div><span>Weighted Error</span><strong id="simErr">+0.0 px</strong></div>
+            <div><span>Lookahead Curvature</span><strong id="simCurv">+0.0 px</strong></div>
+            <div><span>Tracking Confidence</span><strong id="simConf">1.00</strong></div>
+            <div><span>FSM / Safety State</span><strong id="simState" class="ok">ON TAPE - FORWARD</strong></div>
+            <div><span>Decision Reason</span><strong id="simReason">FOLLOW: error +0 px</strong></div>
+            <div><span>Latched Fault</span><strong id="simFault" class="ok">OK</strong></div>
+            <div><span>Serial Frame (Pi → Uno)</span><code id="simSerial">M,150,150,200</code></div>
+            <div><span>4WD PWM (Max 175)</span><strong id="simPwm">L: 150 | R: 150</strong></div>
+          </div>
+        </div>
+
+        <div class="surface canvas-panel">
+          <canvas id="hudCanvas" width="640" height="240" role="img" aria-label="Side-by-side virtual camera feed and HSV green binary mask"></canvas>
+          <div class="canvas-meta">
+            <span>Left: 320×240 Camera Feed (Far y=90..170, Near y=170..240)</span>
+            <span>Right: OpenCV HSV Mask (<code>H:35..95</code>)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pipeline" class="wrap band">
+      <div class="band-head">
+        <div>
+          <span class="kicker">EXPLAINABLE ARCHITECTURE</span>
+          <h2>Sense → Think → Act Control &amp; Safety Pipeline</h2>
+        </div>
+        <a class="cta-link" href="https://github.com/harishnarayanaan-prog/agv-split-compute-controller/blob/main/docs/ALGORITHMS.md" target="_blank" rel="noopener noreferrer">Algorithms Docs ↗</a>
+      </div>
+
+      <div class="card-grid-3">
+        <article class="surface">
+          <span class="card-tag">1. SENSE</span>
+          <h3>Dual-Band Vision + Sonar</h3>
+          <p>Logitech C270 captures <code>320×240</code> MJPG frames with manual exposure lock; HC-SR04 polls forward range every <code>60 ms</code> (<code>-1</code> fail-safe on missing echo).</p>
+        </article>
+        <article class="surface">
+          <span class="card-tag">2. THINK</span>
+          <h3>Explainable Decision Engine</h3>
+          <p><code>VisionTracker</code> runs ROI blur, HSV thresholding, and largest-component centroids; <code>decide()</code> checks safety barriers first, emits a readable <code>reason</code>, and supports opt-in PID and curve slowdown.</p>
+        </article>
+        <article class="surface">
+          <span class="card-tag">3. ACT</span>
+          <h3>Deterministic AVR Slave</h3>
+          <p>Arduino Uno enforces a <code>500 ms</code> watchdog, slew-limited direction reversals, <code>±175</code> PWM caps, and latched <code>FAULT_OBSTACLE</code> / <code>FAULT_SENSOR</code> until explicit <code>R</code> reset.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="hardware" class="wrap band">
+      <div class="band-head">
+        <div>
+          <span class="kicker">PHYSICAL BUILD &amp; WIRING</span>
+          <h2>2-Layer 4WD Hardware &amp; Arduino Uno Pin Matrix</h2>
+        </div>
+        <a class="cta-link" href="https://github.com/harishnarayanaan-prog/agv-split-compute-controller/blob/main/docs/HARDWARE_A_TO_Z.md" target="_blank" rel="noopener noreferrer">Hardware Guide ↗</a>
+      </div>
+
+      <div class="photo-strip">
+        <figure class="surface photo-tile">
+          <img src="images/chassis-top.jpg" alt="Top deck of 2-layer 4WD laser-cut chassis" width="1024" height="768" loading="lazy" decoding="async" />
+          <figcaption><strong>Top Deck</strong> — Central slots route motor &amp; sensor harnesses cleanly.</figcaption>
+        </figure>
+        <figure class="surface photo-tile">
+          <img src="images/chassis-front.jpg" alt="Front standoff spacing between chassis layers" width="1024" height="768" loading="lazy" decoding="async" />
+          <figcaption><strong>Front Bay</strong> — Brass standoffs clear HC-SR04 &amp; lower wiring.</figcaption>
+        </figure>
+        <figure class="surface photo-tile">
+          <img src="images/motors-side.jpg" alt="Side profile showing yellow BO motors and wheels" width="1024" height="768" loading="lazy" decoding="async" />
+          <figcaption><strong>4WD Drive</strong> — Parallel left/right 5 V–6 V BO geared motor pairs.</figcaption>
+        </figure>
+        <figure class="surface photo-tile">
+          <img src="images/chassis-underside.jpg" alt="Underside of 4WD chassis frame and motor mounts" width="768" height="1024" loading="lazy" decoding="async" />
+          <figcaption><strong>Underside</strong> — T-bracket mounts and lower-deck clearances.</figcaption>
+        </figure>
+      </div>
+
+      <div class="two-up">
+        <div class="surface">
+          <h3>Power Isolation &amp; Electrical Limits</h3>
+          <ul class="bullet-list">
+            <li><strong>Motor Rail:</strong> 3S 18650 pack (<code>11.1–12.6 V</code>) feeds L298N <code>+12V</code> / <code>GND</code> with onboard 5 V jumper disconnected.</li>
+            <li><strong>Compute Rail:</strong> Dedicated <code>5 V</code> USB power bank supplies Raspberry Pi 4 to avoid brownouts during turns.</li>
+            <li><strong>Shared Ground:</strong> 3S negative, L298N <code>GND</code>, and Arduino Uno <code>GND</code> tied together.</li>
+            <li><strong>Deadband &amp; Cap:</strong> <code>MIN_PWM = 130</code> overcomes skid-steer scrub; <code>MAX_PWM = 175</code> protects motors.</li>
+          </ul>
+        </div>
+
+        <div class="surface table-scroll">
+          <h3>Arduino Uno Pin Assignments</h3>
+          <table class="data-table">
+            <thead><tr><th>Signal</th><th>Pin</th><th>Connection</th></tr></thead>
+            <tbody>
+              <tr><td><code>ENA / ENB</code></td><td><code>D5 / D6</code></td><td>L298N Left / Right PWM (jumpers removed)</td></tr>
+              <tr><td><code>IN1 / IN2</code></td><td><code>D7 / D8</code></td><td>Left motor pair direction (<code>OUT1/OUT2</code>)</td></tr>
+              <tr><td><code>IN3 / IN4</code></td><td><code>D9 / D10</code></td><td>Right motor pair direction (<code>OUT3/OUT4</code>)</td></tr>
+              <tr><td><code>ECHO / TRIG</code></td><td><code>D11 / D12</code></td><td>HC-SR04 Sonar (<code>25000 µs</code> timeout)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="wrap band">
+      <div class="band-head">
+        <div>
+          <span class="kicker">VERIFIED METRICS &amp; HONEST SCOPE</span>
+          <h2>Automated Verification &amp; Synthetic Compute Budget</h2>
+        </div>
+        <a class="cta-link" href="https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions" target="_blank" rel="noopener noreferrer">GitHub Actions CI ↗</a>
+      </div>
+
+      <div class="two-up">
+        <div class="surface">
+          <h3>Host Synthetic Compute Budget (`320×240`)</h3>
+          <p class="band-note">Measured via <code>tests/benchmark.py --iterations 500</code> on Windows 11 AMD64 (physical loop rate is bounded by the <code>30 FPS</code> webcam).</p>
+          <div class="meter-row">
+            <span>Vision ROI + Centroid (`0.83–0.86 ms` mean)</span>
+            <div class="meter"><div class="meter-bar w-25">~2.5% of 33.3 ms budget</div></div>
+          </div>
+          <div class="meter-row">
+            <span>HUD Composite + JPEG Encode (`0.77–0.85 ms` mean)</span>
+            <div class="meter"><div class="meter-bar w-25">~2.4% of 33.3 ms budget</div></div>
+          </div>
+          <div class="meter-row">
+            <span>Combined Compute Share (`~1.6–1.7 ms` mean)</span>
+            <div class="meter"><div class="meter-bar w-50">~5% total (&gt;94% headroom)</div></div>
+          </div>
+        </div>
+
+        <div class="surface">
+          <h3>Verification Coverage &amp; Pending Hardware</h3>
+          <ul class="bullet-list">
+            <li><strong>Python Suite:</strong> <code>20+</code> unit, golden-master, Hypothesis fuzz, serial split-packet, HTTP auth/405, and a11y checks (<code>94%</code> coverage).</li>
+            <li><strong>Firmware Suite:</strong> <code>cppcheck</code> clean + <code>7/7</code> C++ safety-latch scenarios passing in CI.</li>
+            <li><strong>Static &amp; Security:</strong> <code>ruff</code>, <code>mypy --strict</code>, <code>bandit</code>, <code>pip-audit --strict</code>, and GitHub <code>CodeQL</code> passing.</li>
+            <li><strong>Pending Physical Pi 4 Run:</strong> Real camera FPS, track latency, and PID hardware tuning await on-robot runs via <code>scripts/bench_pi.sh</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap site-footer">
+    <span>Split-Compute 4WD Green-Line AGV · MIT License</span>
+    <a href="https://github.com/harishnarayanaan-prog/agv-split-compute-controller" target="_blank" rel="noopener noreferrer">github.com/harishnarayanaan-prog/agv-split-compute-controller</a>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

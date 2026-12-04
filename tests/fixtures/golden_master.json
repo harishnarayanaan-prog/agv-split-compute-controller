@@ -1,0 +1,107 @@
+[
+  {
+    "name": "blank",
+    "cx": null,
+    "found": false,
+    "err": 0.0,
+    "conf": 0.0,
+    "mode": "GO",
+    "action": [
+      "STOP"
+    ],
+    "status": "NO GREEN - STOPPED"
+  },
+  {
+    "name": "left_80",
+    "cx": 80,
+    "found": true,
+    "err": -80.0,
+    "conf": 1.0,
+    "mode": "RECENTRE",
+    "action": [
+      "STOP"
+    ],
+    "status": "OFF CENTRE error=-80 - STOP"
+  },
+  {
+    "name": "left_40",
+    "cx": 120,
+    "found": true,
+    "err": -40.0,
+    "conf": 1.0,
+    "mode": "RECENTRE",
+    "action": [
+      "STOP"
+    ],
+    "status": "OFF CENTRE error=-40 - STOP"
+  },
+  {
+    "name": "left_15",
+    "cx": 145,
+    "found": true,
+    "err": -15.0,
+    "conf": 1.0,
+    "mode": "GO",
+    "action": [
+      "MOVE",
+      145.8,
+      154.2,
+      200
+    ],
+    "status": "ON TAPE - FORWARD error=-15"
+  },
+  {
+    "name": "center",
+    "cx": 160,
+    "found": true,
+    "err": 0.0,
+    "conf": 1.0,
+    "mode": "GO",
+    "action": [
+      "MOVE",
+      150.0,
+      150.0,
+      200
+    ],
+    "status": "ON TAPE - FORWARD error=+0"
+  },
+  {
+    "name": "right_15",
+    "cx": 175,
+    "found": true,
+    "err": 15.0,
+    "conf": 1.0,
+    "mode": "GO",
+    "action": [
+      "MOVE",
+      154.2,
+      145.8,
+      200
+    ],
+    "status": "ON TAPE - FORWARD error=+15"
+  },
+  {
+    "name": "right_40",
+    "cx": 200,
+    "found": true,
+    "err": 40.0,
+    "conf": 1.0,
+    "mode": "RECENTRE",
+    "action": [
+      "STOP"
+    ],
+    "status": "OFF CENTRE error=+40 - STOP"
+  },
+  {
+    "name": "right_80",
+    "cx": 240,
+    "found": true,
+    "err": 80.0,
+    "conf": 1.0,
+    "mode": "RECENTRE",
+    "action": [
+      "STOP"
+    ],
+    "status": "OFF CENTRE error=+80 - STOP"
+  }
+]

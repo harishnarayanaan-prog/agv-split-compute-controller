@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cppcheck
+        run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - name: Run Arduino static analysis & C++ safety tests
+        run: |
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
+          g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test
+          /tmp/fw_test
+
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Python 3.10 and 3.11 dropped because pinned numpy==2.5.5 requires Python >=3.12
+        python-version: [ "3.12" ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pi/requirements.txt -r pi/requirements-dev.txt coverage
+      - name: Shell & syntax checks
+        run: |
+          bash -n pi/cam_setup.sh scripts/bench_pi.sh
+          python -m py_compile pi/green_go.py tests/test_green_go.py tests/test_web_accessibility.py tests/benchmark.py
+          python pi/green_go.py --help
+      - name: Lint, format, type-check, dependency audit, and security scan
+        run: |
+          ruff check pi tests
+          ruff format --check pi tests
+          mypy pi
+          bandit -r pi -c pyproject.toml
+          pip-audit -r pi/requirements.txt --strict
+      - name: Run unittest with >= 90% coverage gate
+        run: |
+          python -m coverage run --source=pi/robot -m unittest discover -s tests -v
+          python -m coverage report --fail-under=90
+      - name: Run synthetic algorithm benchmark
+        run: python tests/benchmark.py --iterations 200

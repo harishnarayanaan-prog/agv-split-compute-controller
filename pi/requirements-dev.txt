@@ -1,0 +1,9 @@
+pytest==9.1.1
+pytest-cov==7.0.0
+coverage==7.18.0
+hypothesis==6.170.28
+ruff==0.17.6
+mypy==2.4.1
+bandit==1.9.4
+pip-audit==2.10.1
+Pillow==13.0.0
