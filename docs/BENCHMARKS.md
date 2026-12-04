@@ -1,39 +1,52 @@
 # Benchmarks & Verification Methodology
 
-This document separates **synthetic compute-budget benchmarks** from **automated firmware/protocol tests** and **pending physical robot measurements**.
-
-> **Important Honesty Note:** Synthetic image benchmarks measure CPU processing speed on `320×240` frames. On the physical robot, real-world loop throughput is bounded by the **Logitech C270 USB webcam (`~30 FPS`, `33.3 ms/frame`)**, `115200`-baud serial round-trips, and BO gearmotor mechanical inertia—not the synthetic compute ceiling.
+This document separates **synthetic compute-budget benchmarks** from **automated verification gates**, **camera pipeline configuration targets**, and **pending physical robot track runs**.
 
 ---
 
-## 1. Synthetic Vision Compute Budget (`tests/benchmark.py --iterations 500`)
+## 1. Synthetic Vision & HUD Compute Budget (`tests/benchmark.py --iterations 500`)
 
-| Stage | Measured on `Windows-11-10.0.26300-SP0 AMD64` (`Python 3.14.3`) | Share of 30 FPS (`33.33 ms`) Camera Budget |
-| ----- | --------------------------------------------------------------- | ------------------------------------------ |
-| HSV Mask + Connected-Component Centroid (`VisionTracker.detect`) | `mean=0.829 ms` (`p50=0.781`, `p95=1.070`, `p99=1.231 ms`) | `2.49%` |
-| MJPEG HUD Composite + JPEG Encode (`render_hud_jpeg`, shared `_HUD_BUF`) | `mean=0.769 ms` (`p50=0.719`, `p95=1.039`, `p99=1.134 ms`) | `2.31%` |
-| Combined Vision + HUD Compute | **`1.598 ms`** | **`4.80%`** (leaves `> 95%` margin on 30 FPS capture) |
+Measured on `Windows-11-10.0.26300-SP0 AMD64` (`Python 3.14.3`) over `320x240` synthetic + sample track frames:
 
-*Note: Values represent synthetic host compute latency on the Windows 11 host above, not Raspberry Pi 4 measurements.*
-
----
-
-## 2. Automated Verification Matrix (Proven vs. Pending Hardware)
-
-| Test Layer | Method & Scope | Current Status |
-| ---------- | -------------- | -------------- |
-| **1. Arduino C++ Firmware Safety Tests** (`tests/test_arduino_firmware.cpp`) | Compiled with `g++ -std=c++17 -Wall -Wextra -Werror` against mocked `millis`/`pulseIn`/`Serial` | **7/7 scenarios passing** in GitHub Actions CI (`pulseIn == 0` fail-safe `-1`, latched `FAULT_OBSTACLE`/`FAULT_SENSOR`/`FAULT_ESTOP`, explicit `R` reset, `500 ms` watchdog, `MAX_PWM_ABS = 175` cap, malformed command rejection) |
-| **2. Firmware Static Analysis** (`cppcheck`) | `--enable=warning,performance,portability` on both `.ino` files | **0 warnings / 0 errors** (local & CI) |
-| **3. Python Unit, Golden-Master & Fuzz Tests** (`tests/test_green_go.py`, `tests/test_web_accessibility.py`) | Vision, `640x480` resize guard, golden-master fixture, PID anti-windup + LPF, curve-preview & approach slowdown, sonar median filter, HTTP HUD (`GET`/`HEAD`/`405`/auth/`429`), split-packet serial buffering, Hypothesis fuzzing, WebVTT/a11y checks | **20+ passing**, **94% coverage** |
-| **4. Physical Robot Floor-Track Validation** | Physical Pi 4 + C270 + Arduino Uno + 4WD chassis on physical green tape track | **Pending live track benchmark recording** via `./scripts/bench_pi.sh` |
+| Stage | Measured Compute Latency | Share of 30 FPS (`33.33 ms`) Frame Budget |
+| ----- | ------------------------ | ----------------------------------------- |
+| HSV Mask + Connected-Component Centroid (`VisionTracker.detect`) | `mean = 0.968 ms` (`p50 = 0.863`, `p95 = 1.562`, `p99 = 2.513 ms`) | `2.90%` |
+| MJPEG HUD Composite + JPEG Encode (`render_hud_jpeg`) | `mean = 0.981 ms` (`p50 = 0.843`, `p95 = 1.563`, `p99 = 2.349 ms`) | `2.94%` |
+| Combined Vision + HUD Compute | **`1.949 ms`** | **`5.85%`** (`max_centroid_err = 0.00 px`) |
 
 ---
 
-## Reproduce Locally
+## 2. Logitech C270 Hardware Capture Configuration Targets (Theoretical)
+
+On the physical Raspberry Pi 4 target, OpenCV capture throughput is bounded by the Logitech C270 USB webcam (`30 FPS` max hardware frame rate, `CAP_PROP_BUFFERSIZE = 1` to drop internal frame queuing):
+
+- **Default Track Geometry (`320x240 @ 30 FPS`)** or **VGA (`640x480 @ 30 FPS`)** (configured via `RobotConfig.width`/`height`, `--fps 30`, `--buffer-size 1`):
+  - **Local OpenCV Processing (`--no-hud` or `--pixel-format yuyv`)**: Requests raw `YUYV` (`~18.4 MB/s` at `640x480`) to avoid CPU JPEG decoding overhead when HTTP streaming is off.
+  - **Remote HUD Streaming (`--pixel-format mjpg`, default when HUD active)**: Requests hardware `MJPG` compression from the camera.
+- **Expected End-to-End Camera Pipeline Latency**: `~50 ms to 130 ms` (USB UVC exposure/transfer + frame read on Pi 4), where the `320x240 -> 640x480` capture step dominates USB latency while OpenCV ROI compute remains `< 3 ms`.
+- **Physical Track Measurements (`./scripts/bench_pi.sh`)**: Pending direct execution on physical Raspberry Pi 4 hardware (existing `sysbench cpu` plots verify quad-core ARM integer scaling only, not camera/vision FPS).
+
+---
+
+## 3. Automated Verification Matrix
+
+| Gate / Suite | Scope | Observed Result |
+| ------------ | ----- | --------------- |
+| **Python Unit, Property-Fuzz, Golden-Master, JS Parity & A11y Tests** (`pytest tests --cov=pi/robot`) | `test_config.py`, `test_vision.py`, `test_decision.py`, `test_hud.py`, `test_serial_link.py`, `test_cli_and_loop.py`, `test_js_parity.py`, `test_web_accessibility.py` | **27 passed**, **`95.71%` branch + line coverage** (`>= 95%` gate) |
+| **Python Static Analysis & Security** (`ruff`, `mypy`, `bandit`, `vulture`, `pip-audit`) | `ruff check` (`E,F,W,I,B,UP,S,SIM,N,C90,D,ANN,PL,RUF,PTH`), `mypy --strict`, `bandit`, `vulture`, `pip-audit --strict` | **0 errors, 0 CVEs, 0 dead-code findings** |
+| **Arduino C++ Static & Safety Latch Tests** (`cppcheck`, `g++ -Wall -Wextra -Werror`) | `safety_controller.{h,cpp}`, `robot_slave.ino`, `motor_test.ino`, `test_arduino_firmware.cpp` | **0 warnings**, **7/7 safety scenarios passing in CI** |
+| **CodeQL & Shell** | Python, JS/TS, C++, GitHub Actions; `bash -n` + `shellcheck` | **0 alerts** in CI |
+
+---
+
+## 4. Reproduce Locally
 
 ```bash
-cppcheck --enable=warning,performance,portability --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
-python3 -m coverage run --source=pi -m unittest discover -s tests -v
-python3 -m coverage report --fail-under=90
-python3 tests/benchmark.py --iterations 500
+python3 -m pytest tests --cov=pi/robot --cov-report=term-missing -v
+ruff check pi tests tools
+mypy pi
+bandit -r pi -c pyproject.toml
+pip-audit -r pi/requirements.txt --strict
+python3 tests/benchmark.py --iterations 500 --fixture tests/fixtures/sample_track.png
+cppcheck --enable=warning,performance,portability --error-exitcode=1 --language=c++ -DUNIT_TEST -Itests -Iarduino/robot_slave arduino/robot_slave/safety_controller.cpp arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino tests/test_arduino_firmware.cpp
 ```

@@ -2,11 +2,10 @@
 
 [![CI](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/ci.yml/badge.svg)](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/codeql.yml/badge.svg)](https://github.com/harishnarayanaan-prog/agv-split-compute-controller/actions/workflows/codeql.yml)
-[![Coverage](https://img.shields.io/badge/coverage-94%25-brightgreen)](docs/BENCHMARKS.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 
-> **Interactive Browser Simulator (Client-Side Simulation — Not Physical Hardware Control):** https://harishnarayanaan-prog.github.io/agv-split-compute-controller/  
-> **Cloud Run / Vercel Ready:** `web/Dockerfile`, `vercel.json` (`outputDirectory: web`), and `.github/workflows/deploy-cloudrun.yml` included (see [docs/DEPLOY.md](docs/DEPLOY.md))
+> **Live Web Simulator (Client-Side Simulation — Not Physical Hardware Control):** https://harishnarayanaan-prog.github.io/agv-split-compute-controller/  
+> **Container / Vercel Ready:** `web/Dockerfile` (SHA-pinned non-root Nginx), `vercel.json`, and Cloud Run deployment workflow (see [docs/DEPLOY.md](docs/DEPLOY.md))
 
 ![Assembled 4WD robot hardware — chassis, Logitech C270 webcam, L298N driver, 3S 18650 battery, Raspberry Pi 4, Arduino Uno, HC-SR04, and green tape](docs/images/assembled-hardware.jpg)
 
@@ -22,71 +21,61 @@ Embedded Autonomous Robotics & Physical Safety Systems — a split-compute **4WD
 
 | Challenge | Engineering Solution |
 | --------- | -------------------- |
-| **Bottom IR arrays fail on colored floor tape & glossy glare** and lack curve preview | Front-mounted **Logitech C270 webcam** running ROI OpenCV HSV segmentation (`y = 90..240`), largest-component centroid filtering, and dual-band error (`0.6` near + `0.4` far) with `v4l2-ctl` exposure lock. |
-| **Linux/Python stalls or unplugged sonar cause runaway risks** | **Split-compute isolation**: `5 V` Pi bank + `3S 18650` motor rail with common `GND`; **Arduino Uno** enforces a **`500 ms` pulse watchdog**, **`-1` sonar timeout fault**, and **latched obstacle/sensor lockout** until explicit `R` reset. |
-| **Overshoot on bends & gear shock during skid-steer turns** | Explainable `decide()` context engine with opt-in **`--curve-slowdown`**, **`--approach-slowdown`**, **`--controller pid`**, slew-limited direction reversals, and `MAX_PWM = 175`. |
+| **Bottom IR arrays fail on glare/colored tape** and miss bends | Front-mounted **Logitech C270 webcam** running low-latency ROI OpenCV HSV segmentation (`y = 90..240`, `30 FPS`, `BUFFERSIZE = 1`), largest-component centroid filtering, and weighted dual-band lookahead (`0.6` near + `0.4` far) with `v4l2-ctl` exposure lock. |
+| **Linux stalls or unplugged sonar create runaway risk** | **Split-compute isolation**: `5 V` Pi bank + `3S 18650` motor rail with shared `GND`; **Arduino Uno** (`arduino/robot_slave/safety_controller.{h,cpp}`) enforces a **`500 ms` pulse watchdog**, **`-1` sonar fault stop**, and **latched lockout** until explicit `R`. |
+| **Overshoot on sharp bends & skid-steer gear shock** | Enum-typed `decide(DecisionContext)` engine with opt-in **`--curve-slowdown`**, **`--approach-slowdown`**, **`--controller pid`**, **`--recover-lost`**, slew-limited reversals, and `MAX_PWM = 175`. |
 
 ---
 
 ## How It Works
 
-The full mathematical pipeline and `Sense -> Think -> Act` architecture are documented in [**docs/ALGORITHMS.md**](docs/ALGORITHMS.md) and [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md):
+Architecture diagrams and math details live in [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md) and [**docs/ALGORITHMS.md**](docs/ALGORITHMS.md):
 
-1. **Sense**: Logitech C270 streams `320×240` MJPG frames (`pi/robot/main.py`); HC-SR04 polls forward range every `60 ms` (`arduino/robot_slave/robot_slave.ino`), smoothed on the Pi via `UltrasonicFilter` (median of `N=5` + `3 cm` hysteresis).
-2. **Think**: `VisionTracker` (`pi/robot/vision.py`) blurs ROI (`y=90..240`), thresholds HSV (`GREEN_LO=[35,55,45]`, `GREEN_HI=[95,255,255]`), cleans noise via `OPEN`/`CLOSE`, computes weighted error + curvature preview (`far_cx - near_cx`), and emits `LOW CONFIDENCE` lighting warnings. Pure `decide(DecisionContext)` (`pi/robot/decision.py`) checks safety barriers before steering and attaches a readable `reason` string.
-3. **Act**: `Uno` (`pi/robot/serial_link.py`) validates `P`/`PONG` handshakes with retries, buffers `\n`-terminated serial packets, and sends clamped `M,<left>,<right>,<ms>` pulses (`±175`, `1..500 ms`) to the Arduino Uno + L298N H-bridge.
+1. **Sense**: Logitech C270 captures `320x240` frames (`--fps 30`, `--buffer-size 1`, `YUYV` local / `MJPG` stream via `--pixel-format auto`); HC-SR04 polls forward distance every `60 ms`, smoothed on the Pi by `UltrasonicFilter` (median `N=5` + `3 cm` hysteresis).
+2. **Think**: `VisionTracker` (`pi/robot/vision.py`) processes only `y = 90..240` in pre-allocated NumPy buffers, computes error + curvature (`far_cx - near_cx`), and flags `LOW CONFIDENCE` lighting; pure `decide()` (`pi/robot/decision.py`) checks safety barriers before steering and attaches a human-readable `reason`.
+3. **Act**: `Uno` (`pi/robot/serial_link.py`) enforces `P`/`PONG` handshakes, line-buffered `\n` parsing, and clamped `M,<left>,<right>,<ms>` pulses (`±175`, `1..500 ms`) over `115200`-baud serial.
 
 ---
 
 ## Assumptions
 
-- Flat indoor floor with matte green tape (`~35 mm`) and controlled indoor lighting (`pi/cam_setup.sh` locks C270 exposure).
-- `:8080` MJPEG/JSON diagnostic HUD is intended strictly for **trusted local networks** (`127.0.0.1` default; requires `HUD_TOKEN` / `--hud-token` on `--hud-host 0.0.0.0`).
+- Flat indoor floor with matte green tape (`~35 mm`) under controlled indoor lighting (`pi/cam_setup.sh` locks C270 exposure).
+- `:8080` diagnostic HUD binds to `127.0.0.1` by default for trusted local inspection (non-loopback binding requires `--hud-token` / `HUD_TOKEN`, with optional `--hud-tls-cert` + `--hud-tls-key`).
 - HC-SR04 `< 20 cm` stop is **demo-grade** and cannot detect low obstacles below its acoustic cone.
-- Open-loop 4WD drive has no wheel encoders (no odometry); `MAX_PWM = 175` limits RMS voltage on `6 V` BO motors.
-- Benchmark latency figures (`tests/benchmark.py`) were measured on Windows 11 AMD64 (`Python 3.14.3`); Raspberry Pi 4 figures await hardware measurement via `scripts/bench_pi.sh`.
+- Open-loop 4WD drive has no wheel encoders; `MAX_PWM = 175` limits RMS voltage on `6 V` BO motors.
+- Synthetic benchmark latency (`1.949 ms` combined vision + HUD at `5.85%` of a `30 FPS` frame budget) was measured on Windows 11 AMD64; physical Pi 4 end-to-end camera capture (`~50–130 ms` theoretical USB pipeline) and track metrics await `./scripts/bench_pi.sh`.
 
 ---
 
 ## Security
 
-See [**SECURITY.md**](SECURITY.md):
-- **HUD (`:8080`)**: Loopback default, `GET`/`HEAD` only (`405` otherwise), zero motor-control routes, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, strict CSP, per-IP `429` limit, and `hmac.compare_digest` `HUD_TOKEN` verification.
-- **Input & Supply Chain**: Strict device/path validators (`validate_camera_source`, `validate_serial_port`, `validate_log_path`), line-buffered serial parsing with repeated-error stop, pinned `pi/requirements.txt`, `pip-audit --strict`, `bandit`, `CodeQL`, and Dependabot.
+See [**SECURITY.md**](SECURITY.md): loopback default, header-only auth (`Authorization: Bearer` / `X-HUD-Token`; `?token=` rejected), `hmac.compare_digest`, optional TLSv1.2+, bounded per-IP sliding-window `429` rate limit, zero control routes, `nosniff`/`no-store`/CSP headers, path & serial validators, SHA-pinned CI actions & container base image, `pip-audit`, `bandit`, and `CodeQL` (`python`, `javascript-typescript`, `cpp`, `actions`).
 
 ---
 
-## Testing
+## Testing & Verification
 
-- **Python (`tests/test_green_go.py`, `tests/test_web_accessibility.py`)**: `20` unit, golden-master (`tests/fixtures/golden_master.json`), Hypothesis fuzz, HUD auth/405, serial split-packet, curve-slowdown, telemetry analyzer, and HTML/CSS a11y checks (**`94%` coverage**).
-- **Arduino C++ (`tests/test_arduino_firmware.cpp`)**: `cppcheck` clean + `7/7` firmware safety scenarios in CI.
-- **Run Locally**:
-  ```bash
-  python3 -m coverage run --source=pi -m unittest discover -s tests -v
-  python3 -m coverage report --fail-under=90
-  ruff check pi tests tools
-  ruff format --check pi tests tools
-  python3 tests/benchmark.py --iterations 500
-  pip-audit -r pi/requirements.txt --strict
-  ```
+- **Python (`tests/test_*.py`, `>= 95%` branch coverage)**: `27` unit, golden-master (`tests/generate_golden.py`), Hypothesis fuzz, HUD auth/rate-limit/TLS, serial split-packet, **Python-to-JS simulator parity** (`tests/test_js_parity.py`), and HTML/CSS accessibility (`tests/test_web_accessibility.py`) checks.
+- **Arduino C++**: `clang-format` + `cppcheck` (`0` warnings) + `7/7` host-compiled firmware safety scenarios in CI.
+
+```bash
+python3 -m pytest tests --cov=pi/robot --cov-report=term-missing -v
+ruff check pi tests tools
+mypy pi
+bandit -r pi -c pyproject.toml
+pip-audit -r pi/requirements.txt --strict
+python3 tests/benchmark.py --iterations 500 --fixture tests/fixtures/sample_track.png
+```
 
 ---
 
 ## Accessibility
 
-- Single `h1`, logical heading hierarchy, semantic `header`/`nav`/`main`/`footer` landmarks, and skip-to-content link.
-- Native `<button type="button">` controls (`min-height: 44px`), `:focus-visible` outlines, `prefers-reduced-motion`, `aria-live="polite"` simulator state & `reason` readouts, and verified `>= 4.5:1` contrast in dark & light modes.
+Semantic `header`/`nav`/`main`/`footer` landmarks, single `h1`, skip link, `44 px` touch targets, `:focus-visible` outlines, `prefers-reduced-motion`, `aria-live="polite"` simulator state readouts, dark/light `>= 4.5:1` contrast, and `<track>` captions ([tests/test_web_accessibility.py](tests/test_web_accessibility.py)).
 
 ---
 
-## Hardware Build & Documentation
-
-- [**Hardware Engineering Reference**](docs/HARDWARE_A_TO_Z.md) | [**Algorithms**](docs/ALGORITHMS.md) | [**Architecture**](docs/ARCHITECTURE.md) | [**Comparison & Scenarios**](docs/NOVELTY_AND_COMPARISON.md)
-- [**Verification & Benchmarks**](docs/BENCHMARKS.md) | [**Security Policy**](SECURITY.md) | [**Deployment Guide**](docs/DEPLOY.md) | [**Contributing**](CONTRIBUTING.md)
-
----
-
-## Run Options (`pi/green_go.py` & `tools/`)
+## Run Options
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
@@ -97,26 +86,27 @@ python3 pi/green_go.py --camera 0
 
 | Flag / Tool | Default | Purpose |
 | ----------- | ------- | ------- |
-| `--hud-host` (`--host`) | `127.0.0.1` | HUD bind host (remote LAN requires `--hud-host 0.0.0.0` + `HUD_TOKEN`) |
-| `--hud-port` (`--web`) | `8080` | MJPEG / JSON HUD port |
-| `--hud-token` / `HUD_TOKEN` | unset | Auth token required for non-loopback HUD binding |
-| `--hud-jpeg-quality` | `60` | JPEG compression quality (`10..95`) |
-| `--log-level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
+| `--fps` / `--buffer-size` | `30` / `1` | Camera FPS lock and 1-frame capture buffer |
+| `--pixel-format` | `auto` | `YUYV` with `--no-hud` (low CPU) or `MJPG` with HUD |
+| `--no-hud` | off | Run headless vision + serial without HTTP HUD server |
+| `--hud-host` / `--hud-port` | `127.0.0.1` / `8080` | HUD bind host and port |
+| `--hud-token` / `HUD_TOKEN` | unset | Header auth token (`Authorization: Bearer` / `X-HUD-Token`) |
+| `--hud-tls-cert` / `--hud-tls-key` | unset | Enable HTTPS TLSv1.2+ on diagnostic HUD |
 | `--controller` | `p` | `p` (default) or opt-in `pid` (`--kp`, `--ki`, `--kd`) |
-| `--approach-slowdown` | off | Linearly scale speed between `60 cm` and `20 cm` |
-| `--curve-slowdown` | off | Trim speed when far-band lookahead detects `|curvature| > 18 px` |
-| `--recover-lost` | off | Briefly pivot toward last known error sign (`1.5 s`) on line loss |
-| `--sonar-window` | `5` | Pi-side ultrasonic median filter window size |
-| `--telemetry-log` | unset | Safe `.jsonl` file path for post-run analysis via `tools/analyze_run.py` |
-| `--dry-run` | off | Run vision + HUD without opening an Arduino serial port |
-| `tools/calibrate_hsv.py` | — | Suggest HSV bounds from sample tape/background photos |
-| `tools/analyze_run.py` | — | Summarize `.jsonl` session tracking stability and safety stops |
+| `--approach-slowdown` / `--curve-slowdown` / `--recover-lost` | off | Opt-in contextual speed scaling and brief lost-line recovery |
+| `--telemetry-log` | unset | Safe `.jsonl` path summarized by `tools/analyze_run.py` |
+| `tools/calibrate_hsv.py` | — | Suggest HSV bounds from sample tape/background images |
+
+---
+
+## Documentation Index
+
+[**Hardware Reference**](docs/HARDWARE_A_TO_Z.md) | [**Architecture**](docs/ARCHITECTURE.md) | [**Algorithms**](docs/ALGORITHMS.md) | [**Benchmarks & Checks**](docs/BENCHMARKS.md) | [**Comparison**](docs/NOVELTY_AND_COMPARISON.md) | [**Deployment**](docs/DEPLOY.md) | [**Changelog**](CHANGELOG.md) | [**Contributing**](CONTRIBUTING.md)
 
 ---
 
 ## Known Limitations
 
 - Single forward HC-SR04 cannot detect low floor obstacles below its beam or side collisions during pivots.
-- `arduino/robot_slave/robot_slave.ino` blocks all `M` commands (including reverse) while fault-latched until `R` passes a `>= 20 cm` ping.
-- Verify the L298N onboard `5 V` regulator jumper is removed (`3S 18650` full charge `12.6 V > 12 V` limit) and verify motor terminal voltage after the `~1.4–2.0 V` L298N drop.
-- Physical Raspberry Pi 4 track FPS, PID hardware tuning, and runtime remain to be measured on hardware (`./scripts/bench_pi.sh`).
+- `arduino/robot_slave/robot_slave.ino` blocks all `M` commands while fault-latched until `R` passes a `>= 20 cm` ping.
+- Remove the L298N onboard `5 V` regulator jumper when running `3S 18650` (`~12.6 V` peak) and validate hardware PID gains on the physical track with [`scripts/bench_pi.sh`](scripts/bench_pi.sh).

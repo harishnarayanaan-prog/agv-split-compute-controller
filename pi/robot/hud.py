@@ -116,14 +116,15 @@ class HudRenderCache:
     def render(
         self,
         state: Mapping[str, object] | None = None,
-        min_interval_s: float = _CFG.hud_min_interval_s,
+        min_interval_s: float = 0.0,
         jpeg_quality: int = _CFG.hud_jpeg_quality,
     ) -> bytes | None:
-        """Encode latest side-by-side RGB + HSV mask overlay into JPEG with caching."""
+        """Encode latest side-by-side RGB + HSV mask overlay into JPEG with optional throttling."""
         now = time.monotonic()
         with self._lock:
             if (
-                state is None
+                min_interval_s > 0.0
+                and state is None
                 and self._last_jpeg is not None
                 and (now - self._last_ts) < min_interval_s
             ):
@@ -257,7 +258,7 @@ def snapshot_state() -> HudSnapshot:
 
 def render_hud_jpeg(
     state: Mapping[str, object] | None = None,
-    min_interval_s: float = _CFG.hud_min_interval_s,
+    min_interval_s: float = 0.0,
     jpeg_quality: int = _CFG.hud_jpeg_quality,
     *,
     cache: HudRenderCache = RENDER_CACHE,

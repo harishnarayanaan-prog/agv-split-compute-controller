@@ -9,17 +9,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
 jobs:
   firmware:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Install cppcheck
-        run: sudo apt-get update && sudo apt-get install -y cppcheck
-      - name: Run Arduino static analysis & C++ safety tests
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install cppcheck and clang-format
+        run: sudo apt-get update && sudo apt-get install -y cppcheck clang-format
+      - name: Check C++/Arduino formatting and static safety
         run: |
-          cppcheck --enable=warning,performance,portability --error-exitcode=1 --language=c++ arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino
-          g++ -std=c++17 -Wall -Wextra -Werror tests/test_arduino_firmware.cpp -o /tmp/fw_test
+          clang-format --dry-run --Werror arduino/robot_slave/safety_controller.h arduino/robot_slave/safety_controller.cpp arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino tests/test_arduino_firmware.cpp tests/arduino_mock.h
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 --language=c++ -DUNIT_TEST -Itests -Iarduino/robot_slave arduino/robot_slave/safety_controller.cpp arduino/robot_slave/robot_slave.ino arduino/motor_test/motor_test.ino tests/test_arduino_firmware.cpp
+          g++ -std=c++17 -Wall -Wextra -Werror arduino/robot_slave/safety_controller.cpp tests/test_arduino_firmware.cpp -o /tmp/fw_test
           /tmp/fw_test
 
   python:
@@ -27,32 +32,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Python 3.10 and 3.11 dropped because pinned numpy==2.5.5 requires Python >=3.12
-        python-version: [ "3.12" ]
+        python-version: [ "3.11", "3.12" ]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: |
+            pi/requirements.txt
+            pi/requirements-dev.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r pi/requirements.txt -r pi/requirements-dev.txt coverage
-      - name: Shell & syntax checks
+          pip install -r pi/requirements.txt -r pi/requirements-dev.txt
+      - name: Shell, Node syntax, and CLI smoke checks
         run: |
+          sudo apt-get update && sudo apt-get install -y shellcheck
           bash -n pi/cam_setup.sh scripts/bench_pi.sh
-          python -m py_compile pi/green_go.py tests/test_green_go.py tests/test_web_accessibility.py tests/benchmark.py
+          shellcheck pi/cam_setup.sh scripts/bench_pi.sh
+          node --check web/app.js
+          python -m py_compile pi/green_go.py tests/benchmark.py tests/generate_golden.py
           python pi/green_go.py --help
-      - name: Lint, format, type-check, dependency audit, and security scan
+      - name: Lint, format, type-check, dead-code, security, and audit
         run: |
-          ruff check pi tests
-          ruff format --check pi tests
+          ruff check pi tests tools
+          ruff format --check pi tests tools
           mypy pi
           bandit -r pi -c pyproject.toml
+          vulture pi tools --min-confidence 80
           pip-audit -r pi/requirements.txt --strict
-      - name: Run unittest with >= 90% coverage gate
+      - name: Run pytest with >= 95% branch coverage gate and fixture verification
         run: |
-          python -m coverage run --source=pi/robot -m unittest discover -s tests -v
-          python -m coverage report --fail-under=90
+          python -m pytest tests --cov=pi/robot --cov-report=term-missing -v
+          python tests/generate_golden.py
       - name: Run synthetic algorithm benchmark
         run: python tests/benchmark.py --iterations 200

@@ -10,7 +10,7 @@ This reference documents the physical hardware build, dual-rail power wiring, Ar
 
 | Tier | Hardware | Responsibilities |
 | ---- | -------- | ---------------- |
-| **Vision & Planning** | Raspberry Pi 4 Model B + Logitech C270 Webcam | Captures `320×240` MJPG video, runs ROI HSV segmentation (`y = 90..240`), computes dual-band centroid error and curvature, serves read-only `:8080` MJPEG/JSON diagnostics, and transmits `115200`-baud ASCII commands. |
+| **Vision & Planning** | Raspberry Pi 4 Model B + Logitech C270 Webcam | Captures `320×240` (or optional `640×480`) video at `30 FPS` (`CAP_PROP_BUFFERSIZE = 1`; `YUYV` local / `MJPG` stream), runs ROI HSV segmentation (`y = 90..240`), computes dual-band centroid error and curvature, serves optional read-only `:8080` diagnostics, and transmits `115200`-baud ASCII commands. |
 | **Deterministic Safety & Actuation** | Arduino Uno + L298N Dual H-Bridge + HC-SR04 | Polls forward ultrasonic distance every `60 ms`, enforces a `500 ms` motion pulse watchdog, latches hardware stops on `< 20 cm` obstacles or `-1` sensor faults, and drives left/right motor banks up to `MAX_PWM_ABS = 175`. |
 
 ---
@@ -50,8 +50,8 @@ This reference documents the physical hardware build, dual-rail power wiring, Ar
 | Signal | Uno Pin | Target | Notes |
 | ------ | ------- | ------ | ----- |
 | `ENA` / `ENB` | `D5` / `D6` | L298N PWM enable | Remove L298N `ENA`/`ENB` jumper caps |
-| `IN1` / `IN2` | `D7` / `D8` | Left motor pair (`OUT1/2`) | Polarity configurable via `LEFT_POLARITY` |
-| `IN3` / `IN4` | `D9` / `D10` | Right motor pair (`OUT3/4`) | Polarity configurable via `RIGHT_POLARITY` |
+| `IN1` / `IN2` | `D7` / `D8` | Left motor pair (`OUT1/2`) | Polarity configurable via `kLeftPolarity` (`safety_controller.h`) |
+| `IN3` / `IN4` | `D9` / `D10` | Right motor pair (`OUT3/4`) | Polarity configurable via `kRightPolarity` (`safety_controller.h`) |
 | `ECHO` / `TRIG` | `D11` / `D12` | HC-SR04 | `pulseIn(ECHO, HIGH, 25000)` timeout (`-1` on failure) |
 
 ---
