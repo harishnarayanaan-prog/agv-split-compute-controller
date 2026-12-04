@@ -46,7 +46,7 @@ int pulseUsToCm(unsigned long pulse_us) {
 
 bool updateSafetyFromPing(SafetyState* state, int cm) {
   if (cm < 0) {
-    if (state->sensor_fault_hits < 10) state->sensor_fault_hits++;
+    if (state->sensor_fault_hits < kMaxHitCounter) state->sensor_fault_hits++;
     state->obstacle_hits = 0;
     state->dist_cm = -1;
     if (state->sensor_fault_hits >= kSensorFaultHitsReq) {
@@ -60,7 +60,7 @@ bool updateSafetyFromPing(SafetyState* state, int cm) {
   state->sensor_fault_hits = 0;
   state->dist_cm = cm;
   if (cm < kStopCm) {
-    if (state->obstacle_hits < 10) state->obstacle_hits++;
+    if (state->obstacle_hits < kMaxHitCounter) state->obstacle_hits++;
     if (state->obstacle_hits >= kObstacleHitsReq) {
       state->fault = FAULT_OBSTACLE;
       state->moving = false;
@@ -142,7 +142,7 @@ CommandOutcome evaluateCommand(char* line_buf, int current_sonar_cm, FaultState 
       snprintf(out.reply, sizeof(out.reply), "ERR,BAD_ARGS");
       return out;
     }
-    if (l < -255 || l > 255 || r < -255 || r > 255) {
+    if (l < kMinSerialPwm || l > kMaxSerialPwm || r < kMinSerialPwm || r > kMaxSerialPwm) {
       out.stop_motors = true;
       snprintf(out.reply, sizeof(out.reply), "ERR,BAD_PWM");
       return out;

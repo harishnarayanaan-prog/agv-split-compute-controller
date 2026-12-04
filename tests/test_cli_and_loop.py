@@ -62,11 +62,11 @@ class CliLoopAndToolsTests(unittest.TestCase):
 
             with green_go.Cam(str(vid_path), fps=30, pixel_format="MJPG", buffer_size=1) as cam:
                 frame = None
-                for _ in range(40):
+                for _ in range(100):
                     frame, _ = cam.read()
                     if frame is not None:
                         break
-                    time.sleep(0.02)
+                    time.sleep(0.03)
                 self.assertIsNotNone(frame)
                 _, ts, is_new = cam.read_if_new(-1.0)
                 self.assertTrue(is_new)

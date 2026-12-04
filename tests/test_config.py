@@ -10,7 +10,13 @@ import unittest
 import green_go
 from generate_golden import FIXTURE_PATH, build_cases
 from helpers import make_tape_frame
-from robot.config import RobotConfig, load_config, validate_camera_source, validate_serial_port
+from robot.config import (
+    RobotConfig,
+    load_config,
+    sanitize_log_text,
+    validate_camera_source,
+    validate_serial_port,
+)
 from robot.vision import VisionTracker
 
 
@@ -62,22 +68,25 @@ class ConfigValidationTests(unittest.TestCase):
             "http://127.0.0.1:8080/?q=1",
             "/dev/video0;id",
             "bad.exe",
+            "0\ncmd",
         ):
             with self.assertRaises(ValueError):
                 validate_camera_source(bad_cam)
 
         self.assertEqual(validate_serial_port("auto"), "auto")
         self.assertEqual(validate_serial_port("/dev/ttyACM0"), "/dev/ttyACM0")
-        for bad_port in ("", "/etc/passwd", "COM1;rm -rf"):
+        for bad_port in ("", "/etc/passwd", "COM1;rm -rf", "COM1\r\n"):
             with self.assertRaises(ValueError):
                 validate_serial_port(bad_port)
 
         self.assertEqual(
             str(green_go.validate_log_path("logs/run.jsonl")), str(pathlib.Path("logs/run.jsonl"))
         )
-        for bad_log in ("", "../evil.jsonl", "logs/run.txt"):
+        for bad_log in ("", "../evil.jsonl", "logs/run.txt", "logs/evil\n.jsonl"):
             with self.assertRaises(ValueError):
                 green_go.validate_log_path(bad_log)
+
+        self.assertEqual(sanitize_log_text("OK\nFAKE: line\r\x00"), "OK FAKE: line  ")
 
     def test_golden_master_fixture_matches_generator(self) -> None:
         expected_cases = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))

@@ -19,7 +19,13 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from robot.config import RobotConfig, load_config, validate_camera_source, validate_log_path
+from robot.config import (
+    RobotConfig,
+    load_config,
+    sanitize_log_text,
+    validate_camera_source,
+    validate_log_path,
+)
 from robot.control import PidController, ramp_pwm
 from robot.decision import Decision, DecisionContext, UltrasonicFilter, decide
 from robot.enums import DriveAction, FaultState, PixelFormat, RobotMode
@@ -386,7 +392,12 @@ class _ControlRunner:
             )
         tag = self.status.split(" error=")[0]
         if tag != self.last_tag or now - self.t_print > _PRINT_INTERVAL_S:
-            LOG.info("%s (%s)  dist=%dcm", self.status, self.reason, self.uno.dist)
+            LOG.info(
+                "%s (%s)  dist=%dcm",
+                sanitize_log_text(self.status),
+                sanitize_log_text(self.reason),
+                self.uno.dist,
+            )
             self.t_print = now
             self.last_tag = tag
 

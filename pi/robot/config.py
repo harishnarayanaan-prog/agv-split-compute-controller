@@ -177,8 +177,15 @@ def _validate_url_or_v4l2(cleaned: str, original: str) -> str | None:
     return None
 
 
+def sanitize_log_text(value: str) -> str:
+    """Strip CR/LF and ASCII control characters to prevent log injection."""
+    return "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in value)  # noqa: PLR2004
+
+
 def validate_camera_source(camera: str) -> int | str:
     """Validate camera index, V4L2 device, test video file, or local HTTP MJPEG stream."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in camera):  # noqa: PLR2004
+        raise ValueError("Camera source contains control characters")
     cleaned = camera.strip()
     if not cleaned:
         raise ValueError("Camera source cannot be empty")
@@ -198,6 +205,8 @@ def validate_camera_source(camera: str) -> int | str:
 
 def validate_serial_port(port: str) -> str:
     """Validate serial port identifier against safe device naming patterns."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in port):  # noqa: PLR2004
+        raise ValueError("Serial port contains control characters")
     cleaned = port.strip()
     if not _PORT_RE.match(cleaned):
         raise ValueError(f"Invalid serial port format: {port!r}")
@@ -205,11 +214,13 @@ def validate_serial_port(port: str) -> str:
 
 
 def validate_log_path(log_path: str) -> pathlib.Path:
-    """Validate optional JSONL telemetry log path without directory traversal."""
+    """Validate optional JSONL telemetry log path without traversal, symlinks, or control chars."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in log_path):  # noqa: PLR2004
+        raise ValueError("Telemetry log path contains control characters")
     cleaned = log_path.strip()
     if not cleaned:
         raise ValueError("Telemetry log path cannot be empty")
     p = pathlib.Path(cleaned)
-    if ".." in p.parts or p.suffix.lower() != ".jsonl":
-        raise ValueError(f"Telemetry log must be a safe .jsonl path: {log_path!r}")
+    if ".." in p.parts or p.suffix.lower() != ".jsonl" or p.is_symlink():
+        raise ValueError(f"Telemetry log must be a safe non-symlink .jsonl path: {log_path!r}")
     return p
