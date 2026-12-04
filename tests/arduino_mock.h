@@ -51,9 +51,18 @@ struct MockSerial {
   void print(const char* s) { mock_state().tx_log += s; }
   void print(int v) { mock_state().tx_log += std::to_string(v); }
   void print(long v) { mock_state().tx_log += std::to_string(v); }
-  void println(const char* s) { mock_state().tx_log += s; mock_state().tx_log += "\n"; }
-  void println(int v) { mock_state().tx_log += std::to_string(v); mock_state().tx_log += "\n"; }
-  void println(long v) { mock_state().tx_log += std::to_string(v); mock_state().tx_log += "\n"; }
+  void println(const char* s) {
+    mock_state().tx_log += s;
+    mock_state().tx_log += "\n";
+  }
+  void println(int v) {
+    mock_state().tx_log += std::to_string(v);
+    mock_state().tx_log += "\n";
+  }
+  void println(long v) {
+    mock_state().tx_log += std::to_string(v);
+    mock_state().tx_log += "\n";
+  }
 };
 
 inline MockSerial Serial;
