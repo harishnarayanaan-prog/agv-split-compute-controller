@@ -1,10 +1,17 @@
 .git
 .github
 .vercel
+.venv
 .env.local
+node_modules
 __pycache__
 arduino
 pi
 tests
 docs
+playwright-report
+test-results
+sbom.cdx.json
+coverage.json
+.coverage
 *.pyc

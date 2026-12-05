@@ -50,8 +50,8 @@ jobs:
       - name: Shell, link integrity, and CLI smoke checks
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
-          bash -n pi/cam_setup.sh scripts/bench_pi.sh
-          shellcheck pi/cam_setup.sh scripts/bench_pi.sh
+          bash -n pi/cam_setup.sh scripts/bench_pi.sh scripts/gen_pi_hashes.sh
+          shellcheck pi/cam_setup.sh scripts/bench_pi.sh scripts/gen_pi_hashes.sh
           python tools/check_links.py
           python -m py_compile pi/green_go.py tests/benchmark.py tests/generate_golden.py
           python pi/green_go.py --help
