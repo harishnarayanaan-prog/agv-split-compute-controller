@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `scripts/gen_pi_hashes.sh` to regenerate and verify SHA-256 hash-pinned `pi/requirements.txt` directly on Raspberry Pi ARM (`aarch64` / `armv7l` / `piwheels`) hardware, plus a dedicated `"Raspberry Pi Install"` section and documented `main` branch protection rules in `docs/DEPLOY.md`.
+- `npm` ecosystem monitoring (`directory: "/"`) to `.github/dependabot.yml`, `.github/ISSUE_TEMPLATE/feature_request.md`, and local `prettier` + `eslint` checks in `.pre-commit-config.yaml`.
+- Plain-language architecture and trade-off rationales in `docs/DESIGN_DECISIONS.md` covering split compute, HSV vs. RGB, ROI & dual-band error, P vs. PID, watchdog/latched faults, header-only HUD auth, hash-pinning/SBOM, `YUYV` vs. `MJPG`, extracted firmware tests, and JS/Python parity.
+- Empty `"Raspberry Pi 4 (pending, measured on hardware by the owner)"` benchmark results table in `docs/BENCHMARKS.md` and Markdown table row output in `scripts/bench_pi.sh`.
+
+### Changed
+
+- Expired stale inactive IP rate-limit buckets deterministically inside `HudHandler._acquire_ip_slot` (`_prune_expired_ips`), wrapped serial handshake/disconnect/parse log fields with `sanitize_log_text`, and documented cleartext HTTP risks on non-loopback LANs without `--hud-tls-cert` / `--hud-tls-key` in `SECURITY.md`.
+- Extracted private helpers in `HudRenderCache.render` (`pi/robot/hud.py`) and `_ControlRunner._step_vision` / `main` (`pi/robot/main.py`) so every Python function/method passes `radon cc <= 10`.
+- Updated `README.md`, `docs/BENCHMARKS.md`, `web/index.html`, and `.github/PULL_REQUEST_TEMPLATE.md` to match verified test counts (`27` Python pytest, `5` JS unit, `2` Playwright/axe E2E, `7` C++ scenarios), `95.75%` branch + line coverage, and separated standalone Vision/HUD benchmark figures.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

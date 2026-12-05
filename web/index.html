@@ -59,8 +59,8 @@
 
           <div class="stat-strip">
             <div class="stat-box">
-              <span class="stat-num">~1.6 ms</span>
-              <span class="stat-desc">Synthetic Vision + HUD Compute (30 FPS Camera Cap)</span>
+              <span class="stat-num">1.99 ms</span>
+              <span class="stat-desc">Synthetic Vision + HUD Combined (30 FPS Cap)</span>
             </div>
             <div class="stat-box">
               <span class="stat-num">500 ms</span>
@@ -71,8 +71,8 @@
               <span class="stat-desc">Latched Ultrasonic Obstacle Lockout</span>
             </div>
             <div class="stat-box">
-              <span class="stat-num">94% Cov</span>
-              <span class="stat-desc">20+ Python/Fuzz/A11y &amp; 7 C++ Safety Tests</span>
+              <span class="stat-num">95.8% Cov</span>
+              <span class="stat-desc">27 Python, 5 JS, 2 E2E &amp; 7 C++ Safety Tests</span>
             </div>
           </div>
 
@@ -439,17 +439,17 @@
               (physical loop rate is bounded by the <code>30 FPS</code> webcam).
             </p>
             <div class="meter-row">
-              <span>Vision ROI + Centroid (`0.83–0.86 ms` mean)</span>
-              <div class="meter"><div class="meter-bar w-25">~2.5% of 33.3 ms budget</div></div>
+              <span>Vision ROI + Centroid (`0.998 ms` mean)</span>
+              <div class="meter"><div class="meter-bar w-25">2.99% of 33.3 ms budget</div></div>
             </div>
             <div class="meter-row">
-              <span>HUD Composite + JPEG Encode (`0.77–0.85 ms` mean)</span>
-              <div class="meter"><div class="meter-bar w-25">~2.4% of 33.3 ms budget</div></div>
+              <span>HUD Composite + JPEG Encode (`0.994 ms` mean)</span>
+              <div class="meter"><div class="meter-bar w-25">2.98% of 33.3 ms budget</div></div>
             </div>
             <div class="meter-row">
-              <span>Combined Compute Share (`~1.6–1.7 ms` mean)</span>
+              <span>Vision + HUD Combined (`1.992 ms` mean)</span>
               <div class="meter">
-                <div class="meter-bar w-50">~5% total (&gt;94% headroom)</div>
+                <div class="meter-bar w-50">5.98% total (94.02% headroom)</div>
               </div>
             </div>
           </div>
@@ -458,18 +458,22 @@
             <h3>Verification Coverage &amp; Pending Hardware</h3>
             <ul class="bullet-list">
               <li>
-                <strong>Python Suite:</strong> <code>20+</code> unit, golden-master, Hypothesis
-                fuzz, serial split-packet, HTTP auth/405, and a11y checks (<code>94%</code>
-                coverage).
+                <strong>Python Suite:</strong> <code>27</code> unit, golden-master, Hypothesis fuzz,
+                serial split-packet, HTTP auth/rate-limit, JS parity, and a11y checks (<code
+                  >95.75%</code
+                >
+                branch + line coverage).
               </li>
               <li>
-                <strong>Firmware Suite:</strong> <code>cppcheck</code> clean + <code>7/7</code> C++
-                safety-latch scenarios passing in CI.
+                <strong>Web &amp; Firmware Suites:</strong> <code>5</code> Node JS unit tests,
+                <code>2</code> Playwright + axe WCAG 2.2 AA E2E checks (<code>0</code> violations),
+                <code>cppcheck</code> clean, and <code>7/7</code> C++ safety scenarios in CI.
               </li>
               <li>
                 <strong>Static &amp; Security:</strong> <code>ruff</code>,
-                <code>mypy --strict</code>, <code>bandit</code>, <code>pip-audit --strict</code>,
-                and GitHub <code>CodeQL</code> passing.
+                <code>mypy --strict</code>, <code>radon cc (&lt;= 10)</code>, <code>bandit</code>,
+                <code>pip-audit --require-hashes --strict</code>, CycloneDX SBOM, and
+                <code>CodeQL</code>.
               </li>
               <li>
                 <strong>Pending Physical Pi 4 Run:</strong> Real camera FPS, track latency, and PID
