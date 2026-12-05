@@ -401,6 +401,98 @@ class _ControlRunner:
             self.t_print = now
             self.last_tag = tag
 
+    def _update_tracking_streak(self, found: bool, err: float, now: float) -> bool:
+        if found:
+            self.green_count += 1
+            self.miss_streak = 0
+            self.last_known_err = err
+            self.recover_start = 0.0
+            return False
+
+        self.miss_streak += 1
+        in_grace = (
+            self.green_count >= _MIN_CONFIRM_FRAMES
+            and self.miss_streak <= self.cfg.line_loss_grace_frames
+        )
+        if in_grace:
+            self.uno.stop()
+            self.prev_l = self.prev_r = 0
+            self.status = f"LINE GAP ({self.miss_streak}/{self.cfg.line_loss_grace_frames}) - HOLD"
+            self.reason = "HOLD: brief line gap within grace window"
+            update_state(status=self.status, reason=self.reason, pwm_l=0, pwm_r=0)
+            time.sleep(_LOOP_SLEEP_S)
+            return True
+
+        if self.green_count > 0 and self.recover_start == 0.0:
+            self.recover_start = now
+        self.green_count = 0
+        return False
+
+    def _compute_steer_corr(self, err: float, dt: float) -> float | None:
+        if (
+            self.opts.controller_mode == "pid"
+            and self.mode == RobotMode.GO
+            and self.green_count >= _MIN_CONFIRM_FRAMES
+        ):
+            return self.pid.update(err, dt)
+        if self.mode != RobotMode.GO:
+            self.pid.reset()
+        return None
+
+    def _build_decision_context(
+        self,
+        *,
+        now: float,
+        frame_age: float,
+        filtered_dist: int,
+        found: bool,
+        err: float,
+        conf: float,
+        curvature: float,
+        steer_corr: float | None,
+    ) -> DecisionContext:
+        rec_elapsed = (
+            (now - self.recover_start) if (not found and self.recover_start > 0.0) else 0.0
+        )
+        return DecisionContext(
+            connected=self.uno.connected,
+            fault_state=self.uno.fault_state,
+            frame_valid=True,
+            frame_age_s=frame_age,
+            green_count=self.green_count,
+            found=found,
+            error_px=err,
+            confidence=conf,
+            dist_cm=self.uno.dist,
+            filtered_dist_cm=filtered_dist,
+            mode=self.mode,
+            recentre_elapsed_s=now - self.recentre_start,
+            steer_corr=steer_corr,
+            last_known_err=self.last_known_err,
+            recover_elapsed_s=rec_elapsed,
+            curvature_px=curvature,
+            approach_slowdown=self.opts.approach_slowdown,
+            curve_slowdown=self.opts.curve_slowdown,
+            recover_lost=self.opts.recover_lost and self.recover_start > 0.0,
+            cfg=self.cfg,
+        )
+
+    def _apply_vision_decision(self, dec: Decision, now: float) -> bool:
+        prev_mode = self.mode
+        self.mode = RobotMode.GO if dec.next_mode == RobotMode.RECOVER else RobotMode(dec.next_mode)
+        self.status, self.reason = dec.status, dec.reason
+        if prev_mode == RobotMode.GO and self.mode == RobotMode.RECENTRE:
+            self.recentre_start = now
+            self.pid.reset()
+        self._dispatch_action(dec)
+        update_state(pwm_l=self.prev_l, pwm_r=self.prev_r, reason=self.reason)
+        if dec.extra_sleep_s > 0.0:
+            update_state(status=self.status, reason=self.reason)
+            LOG.info("%s (%s)  dist=%dcm", self.status, self.reason, self.uno.dist)
+            time.sleep(dec.extra_sleep_s)
+            return True
+        return False
+
     def _step_vision(
         self,
         frame: NDArray[np.uint8],
@@ -419,82 +511,22 @@ class _ControlRunner:
         update_state(
             mask=mask, err=err, curvature_px=curvature, confidence=conf, lighting_warning=light_warn
         )
-
-        if found:
-            self.green_count += 1
-            self.miss_streak = 0
-            self.last_known_err = err
-            self.recover_start = 0.0
-        else:
-            self.miss_streak += 1
-            if (
-                self.green_count >= _MIN_CONFIRM_FRAMES
-                and self.miss_streak <= self.cfg.line_loss_grace_frames
-            ):
-                self.uno.stop()
-                self.prev_l = self.prev_r = 0
-                self.status = (
-                    f"LINE GAP ({self.miss_streak}/{self.cfg.line_loss_grace_frames}) - HOLD"
-                )
-                self.reason = "HOLD: brief line gap within grace window"
-                update_state(status=self.status, reason=self.reason, pwm_l=0, pwm_r=0)
-                time.sleep(_LOOP_SLEEP_S)
-                return True
-            if self.green_count > 0 and self.recover_start == 0.0:
-                self.recover_start = now
-            self.green_count = 0
-
-        prev_mode = self.mode
-        steer_corr: float | None = None
-        if (
-            self.opts.controller_mode == "pid"
-            and self.mode == RobotMode.GO
-            and self.green_count >= _MIN_CONFIRM_FRAMES
-        ):
-            steer_corr = self.pid.update(err, dt)
-        elif self.mode != RobotMode.GO:
-            self.pid.reset()
-
-        rec_elapsed = (
-            (now - self.recover_start) if (not found and self.recover_start > 0.0) else 0.0
-        )
+        if self._update_tracking_streak(found, err, now):
+            return True
+        steer_corr = self._compute_steer_corr(err, dt)
         dec = decide(
-            DecisionContext(
-                connected=self.uno.connected,
-                fault_state=self.uno.fault_state,
-                frame_valid=True,
-                frame_age_s=frame_age,
-                green_count=self.green_count,
+            self._build_decision_context(
+                now=now,
+                frame_age=frame_age,
+                filtered_dist=filtered_dist,
                 found=found,
-                error_px=err,
-                confidence=conf,
-                dist_cm=self.uno.dist,
-                filtered_dist_cm=filtered_dist,
-                mode=self.mode,
-                recentre_elapsed_s=now - self.recentre_start,
+                err=err,
+                conf=conf,
+                curvature=curvature,
                 steer_corr=steer_corr,
-                last_known_err=self.last_known_err,
-                recover_elapsed_s=rec_elapsed,
-                curvature_px=curvature,
-                approach_slowdown=self.opts.approach_slowdown,
-                curve_slowdown=self.opts.curve_slowdown,
-                recover_lost=self.opts.recover_lost and self.recover_start > 0.0,
-                cfg=self.cfg,
             )
         )
-        self.mode = RobotMode.GO if dec.next_mode == RobotMode.RECOVER else RobotMode(dec.next_mode)
-        self.status, self.reason = dec.status, dec.reason
-        if prev_mode == RobotMode.GO and self.mode == RobotMode.RECENTRE:
-            self.recentre_start = now
-            self.pid.reset()
-        self._dispatch_action(dec)
-        update_state(pwm_l=self.prev_l, pwm_r=self.prev_r, reason=self.reason)
-        if dec.extra_sleep_s > 0.0:
-            update_state(status=self.status, reason=self.reason)
-            LOG.info("%s (%s)  dist=%dcm", self.status, self.reason, self.uno.dist)
-            time.sleep(dec.extra_sleep_s)
-            return True
-        return False
+        return self._apply_vision_decision(dec, now)
 
     def run(self) -> None:
         """Execute control cycles until max_iterations is reached or interrupted."""
@@ -559,6 +591,27 @@ def _resolve_pixel_format(arg_val: str, no_hud: bool, cfg: RobotConfig) -> str:
     return PixelFormat.YUYV if no_hud else cfg.pixel_format
 
 
+def _configure_runtime_sinks(
+    args: argparse.Namespace,
+    log_path: pathlib.Path | None,
+    stack: contextlib.ExitStack,
+) -> IO[str] | None:
+    if not args.no_hud:
+        srv = start_hud_server(
+            args.web,
+            host=args.host,
+            token=args.token,
+            jpeg_quality=args.hud_jpeg_quality,
+            tls_cert=args.hud_tls_cert,
+            tls_key=args.hud_tls_key,
+        )
+        stack.callback(srv.server_close)
+        stack.callback(srv.shutdown)
+    if log_path is None:
+        return None
+    return stack.enter_context(log_path.open("a", encoding="utf-8"))
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Run vision tracking, PID control loop, Arduino serial safety, and live HTTP/HTTPS HUD."""
     args = parse_args(argv)
@@ -575,17 +628,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     except ValueError as exc:
         sys.exit(str(exc))
 
-    kp = cfg.pid.kp if args.kp is None else args.kp
-    ki = cfg.pid.ki if args.ki is None else args.ki
-    kd = cfg.pid.kd if args.kd is None else args.kd
-    pid = PidController(kp, ki, kd, cfg.pid.integral_limit)
+    pid = PidController(
+        cfg.pid.kp if args.kp is None else args.kp,
+        cfg.pid.ki if args.ki is None else args.ki,
+        cfg.pid.kd if args.kd is None else args.kd,
+        cfg.pid.integral_limit,
+    )
     tracker = VisionTracker(cfg)
     pix_fmt = _resolve_pixel_format(args.pixel_format, args.no_hud, cfg)
     fps = cfg.fps if args.fps is None else int(args.fps)
     buf_size = cfg.buffer_size if args.buffer_size is None else int(args.buffer_size)
 
     uno: Uno | DummyUno = DummyUno() if args.dry_run else Uno(args.port, cfg=cfg)
-    srv = None
     with contextlib.ExitStack() as stack:
         stack.callback(uno.close)
         cam = Cam(
@@ -597,22 +651,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             buffer_size=buf_size,
         )
         stack.callback(cam.close)
-        if not args.no_hud:
-            srv = start_hud_server(
-                args.web,
-                host=args.host,
-                token=args.token,
-                jpeg_quality=args.hud_jpeg_quality,
-                tls_cert=args.hud_tls_cert,
-                tls_key=args.hud_tls_key,
-            )
-            stack.callback(srv.server_close)
-            stack.callback(srv.shutdown)
-        telemetry_fh = (
-            stack.enter_context(log_path.open("a", encoding="utf-8"))
-            if log_path is not None
-            else None
-        )
+        telemetry_fh = _configure_runtime_sinks(args, log_path, stack)
         LOG.info(
             "Controller running (mode=%s, fourcc=%s, fps=%d). Press Ctrl+C to stop.",
             args.controller,

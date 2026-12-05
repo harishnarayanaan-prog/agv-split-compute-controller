@@ -95,6 +95,55 @@ STATE: HudState = {
 }
 
 
+def _draw_hud_overlay(
+    combo: NDArray[np.uint8],
+    frame: NDArray[np.uint8],
+    mask: NDArray[np.uint8] | None,
+    *,
+    st: str,
+    warn: str,
+    dist: int,
+    flt: str,
+    pwm_l: int,
+    pwm_r: int,
+    conf: float,
+    err: float,
+) -> None:
+    """Composite live frame, HSV mask panel, ROI guide lines, and status overlay in-place."""
+    h, w = frame.shape[:2]
+    combo[:, :w] = frame
+    if mask is not None and mask.shape[:2] == (h, w):
+        combo[:, w:] = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+    else:
+        combo[:, w:] = 0
+
+    cx = w // 2
+    cv2.line(combo, (cx, 0), (cx, h), (180, 180, 180), 1)
+    cv2.line(combo, (0, _CFG.far_top), (w, _CFG.far_top), (255, 255, 0), 1)
+    cv2.line(combo, (0, _CFG.near_top), (w, _CFG.near_top), (255, 255, 0), 1)
+    color = _COLOR_FAIL if ("STOP" in st or "OFF" in st) else _COLOR_PASS
+    hud_text = f"{st} err={err:+.0f} d={dist}cm f={flt} c={conf:.2f} P=({pwm_l},{pwm_r})"
+    cv2.putText(
+        combo,
+        hud_text[:80],
+        (8, _TEXT_HUD_LINE_1_Y),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.45,
+        color,
+        1,
+    )
+    if warn:
+        cv2.putText(
+            combo,
+            warn[:32],
+            (8, _LINE_HUD_WARN_Y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.45,
+            _COLOR_WARN,
+            1,
+        )
+
+
 @dataclass
 class HudRenderCache:
     """Thread-safe pre-allocated buffer and throttle cache for HUD JPEG frames."""
@@ -122,12 +171,13 @@ class HudRenderCache:
         """Encode latest side-by-side RGB + HSV mask overlay into JPEG with optional throttling."""
         now = time.monotonic()
         with self._lock:
-            if (
+            is_cached = (
                 min_interval_s > 0.0
                 and state is None
                 and self._last_jpeg is not None
                 and (now - self._last_ts) < min_interval_s
-            ):
+            )
+            if is_cached:
                 return self._last_jpeg
 
             frame, mask, st, warn, dist, flt, pwm_l, pwm_r, conf, err = _extract_render_inputs(
@@ -138,37 +188,19 @@ class HudRenderCache:
 
             h, w = frame.shape[:2]
             combo = self.get_canvas(h, w)
-            combo[:, :w] = frame
-            if mask is not None and mask.shape[:2] == (h, w):
-                combo[:, w:] = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
-            else:
-                combo[:, w:] = 0
-
-            cx = w // 2
-            cv2.line(combo, (cx, 0), (cx, h), (180, 180, 180), 1)
-            cv2.line(combo, (0, _CFG.far_top), (w, _CFG.far_top), (255, 255, 0), 1)
-            cv2.line(combo, (0, _CFG.near_top), (w, _CFG.near_top), (255, 255, 0), 1)
-            color = _COLOR_FAIL if ("STOP" in st or "OFF" in st) else _COLOR_PASS
-            hud_text = f"{st} err={err:+.0f} d={dist}cm f={flt} c={conf:.2f} P=({pwm_l},{pwm_r})"
-            cv2.putText(
+            _draw_hud_overlay(
                 combo,
-                hud_text[:80],
-                (8, _TEXT_HUD_LINE_1_Y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.45,
-                color,
-                1,
+                frame,
+                mask,
+                st=st,
+                warn=warn,
+                dist=dist,
+                flt=flt,
+                pwm_l=pwm_l,
+                pwm_r=pwm_r,
+                conf=conf,
+                err=err,
             )
-            if warn:
-                cv2.putText(
-                    combo,
-                    warn[:32],
-                    (8, _LINE_HUD_WARN_Y),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.45,
-                    _COLOR_WARN,
-                    1,
-                )
 
             quality = max(_MIN_JPEG_Q, min(_MAX_JPEG_Q, int(jpeg_quality)))
             ok, buf = cv2.imencode(".jpg", combo, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
