@@ -66,5 +66,7 @@ exclude_dirs = ["tests"]
 skips = ["B101", "B104"]
 
 [tool.mutmut]
-paths_to_mutate = ["pi/robot/control.py", "pi/robot/decision.py"]
+source_paths = ["pi/robot"]
+only_mutate = ["pi/robot/control.py", "pi/robot/decision.py"]
+also_copy = ["pi/green_go.py", "pi/config.json"]
 pytest_add_cli_args_test_selection = ["tests/test_decision.py"]

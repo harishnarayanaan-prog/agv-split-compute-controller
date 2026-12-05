@@ -26,5 +26,20 @@ jobs:
         run: |
           pip install --require-hashes -r pi/requirements.txt
           pip install -r pi/requirements-dev.txt
+          mkdir -p /tmp/mut_ws
+          cp -r pi /tmp/mut_ws/src
+          cp -r tests /tmp/mut_ws/tests
+          python - <<'PY'
+          import pathlib
+          raw = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+          patched = (
+              raw.replace('pythonpath = ["pi"]', 'pythonpath = ["src"]')
+                 .replace('source_paths = ["pi/robot"]', 'source_paths = ["src/robot"]')
+                 .replace('only_mutate = ["pi/robot/control.py", "pi/robot/decision.py"]', 'only_mutate = ["src/robot/control.py", "src/robot/decision.py"]')
+                 .replace('also_copy = ["pi/green_go.py", "pi/config.json"]', 'also_copy = ["src/green_go.py", "src/config.json"]')
+          )
+          pathlib.Path("/tmp/mut_ws/pyproject.toml").write_text(patched, encoding="utf-8")
+          PY
+          cd /tmp/mut_ws
           mutmut run
-          mutmut results
+          mutmut results --all true

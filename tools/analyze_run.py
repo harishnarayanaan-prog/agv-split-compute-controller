@@ -10,16 +10,20 @@ import statistics
 import sys
 
 
-def summarize_telemetry(log_path: pathlib.Path) -> dict[str, float | int]:
-    """Compute tracking stability and safety summary metrics from a JSONL telemetry file."""
-    rows: list[dict[str, object]] = []
-    for raw_line in log_path.read_text(encoding="utf-8").splitlines():
-        clean = raw_line.strip()
-        if clean:
-            rows.append(json.loads(clean))
+def _load_jsonl_rows(log_path: pathlib.Path) -> list[dict[str, object]]:
+    rows = [
+        json.loads(clean)
+        for raw_line in log_path.read_text(encoding="utf-8").splitlines()
+        if (clean := raw_line.strip())
+    ]
     if not rows:
         raise ValueError(f"Telemetry log {log_path} contains no records")
+    return rows
 
+
+def summarize_telemetry(log_path: pathlib.Path) -> dict[str, float | int]:
+    """Compute tracking stability and safety summary metrics from a JSONL telemetry file."""
+    rows = _load_jsonl_rows(log_path)
     errs = [abs(float(r.get("err_px", 0.0))) for r in rows]  # type: ignore[arg-type]
     curvs = [abs(float(r.get("curvature_px", 0.0))) for r in rows]  # type: ignore[arg-type]
     recentres = sum(1 for r in rows if r.get("mode") == "RECENTRE")
