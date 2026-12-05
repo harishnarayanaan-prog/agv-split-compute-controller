@@ -13,8 +13,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Expired stale inactive IP rate-limit buckets deterministically inside `HudHandler._acquire_ip_slot` (`_prune_expired_ips`), wrapped serial handshake/disconnect/parse log fields with `sanitize_log_text`, and documented cleartext HTTP risks on non-loopback LANs without `--hud-tls-cert` / `--hud-tls-key` in `SECURITY.md`.
-- Extracted private helpers in `HudRenderCache.render` (`pi/robot/hud.py`) and `_ControlRunner._step_vision` / `main` (`pi/robot/main.py`) so every Python function/method passes `radon cc <= 10`.
+- Expired stale inactive IP rate-limit buckets deterministically inside `HudHandler._acquire_ip_slot` (`_prune_expired_ips`), added `Permissions-Policy` and `X-Permitted-Cross-Domain-Policies` headers on diagnostic HUD responses, wrapped serial handshake/disconnect/parse log fields with `sanitize_log_text`, and documented cleartext HTTP risks on non-loopback LANs without `--hud-tls-cert` / `--hud-tls-key` in `SECURITY.md`.
+- Extracted private helpers in `HudRenderCache.render` (`pi/robot/hud.py`), `_ControlRunner._step_vision` / `main` (`pi/robot/main.py`), and `summarize_telemetry` (`tools/analyze_run.py`) so every Python function/method across `pi/` and `tools/` passes `radon cc <= 10`.
+- Updated `.github/workflows/mutation.yml` + `pyproject.toml` so `mutmut` executes cleanly on Linux CI (`284 / 521` killed on `control.py`/`decision.py` subset).
 - Updated `README.md`, `docs/BENCHMARKS.md`, `web/index.html`, and `.github/PULL_REQUEST_TEMPLATE.md` to match verified test counts (`27` Python pytest, `5` JS unit, `2` Playwright/axe E2E, `7` C++ scenarios), `95.75%` branch + line coverage, and separated standalone Vision/HUD benchmark figures.
 
 ## [1.1.0] - 2026-12-05

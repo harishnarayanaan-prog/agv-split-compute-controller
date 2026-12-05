@@ -6,13 +6,13 @@ This document separates **synthetic compute-budget benchmarks** from **automated
 
 ## 1. Synthetic Vision & HUD Compute Budget (`tests/benchmark.py --iterations 500`)
 
-Measured standalone after refactoring (`47daabe`) on `Windows-11-10.0.26300-SP0 | Python 3.14.3` over `320x240` synthetic frames and `tests/fixtures/sample_track.png` (`cpu_util = 363.4%`):
+Measured standalone on `01fa751` (`Windows-11-10.0.26300-SP0 | Python 3.14.3`) over `320x240` synthetic frames and `tests/fixtures/sample_track.png` (`cpu_util = 416.9%`):
 
 | Stage | Measured Compute Latency | Share of 30 FPS (`33.33 ms`) Frame Budget |
 | ----- | ------------------------ | ----------------------------------------- |
-| HSV Mask + Connected-Component Centroid (`VisionTracker.detect`) | `mean = 0.998 ms` (`p50 = 0.880`, `p95 = 1.653`, `p99 = 3.568 ms`) | `2.99%` |
-| MJPEG HUD Composite + JPEG Encode (`render_hud_jpeg`) | `mean = 0.994 ms` (`p50 = 0.882`, `p95 = 1.575`, `p99 = 2.814 ms`) | `2.98%` |
-| **Vision + HUD Combined** | **`1.992 ms`** (`0.998 + 0.994 ms`) | **`5.98%`** (`max_centroid_err = 0.00 px`) |
+| HSV Mask + Connected-Component Centroid (`VisionTracker.detect`) | `mean = 0.941 ms` (`p50 = 0.864`, `p95 = 1.363`, `p99 = 2.349 ms`) | `2.82%` |
+| MJPEG HUD Composite + JPEG Encode (`render_hud_jpeg`) | `mean = 0.947 ms` (`p50 = 0.860`, `p95 = 1.391`, `p99 = 2.143 ms`) | `2.84%` |
+| **Vision + HUD Combined** | **`1.888 ms`** (`0.941 + 0.947 ms`) | **`5.66%`** (`max_centroid_err = 0.00 px`) |
 
 *(Pre-refactor Phase 0 baseline on `a9b4c33` (`cpu_util = 480.1%`): Vision `mean = 0.803 ms`, HUD `mean = 0.786 ms`, Vision + HUD combined `1.589 ms` = `4.77%` of `33.33 ms`; both runs confirm sub-millisecond per-stage medians `< 1 ms` and `0.00 px` centroid error.)*
 
@@ -33,12 +33,12 @@ On the physical Raspberry Pi 4 target, OpenCV capture throughput is bounded by t
 
 | Gate / Suite | Scope | Observed Result |
 | ------------ | ----- | --------------- |
-| **Python Suite** (`pytest tests --cov=pi/robot --cov-report=term-missing`) | `test_cli_and_loop.py`, `test_config.py`, `test_decision.py`, `test_hud.py`, `test_js_parity.py`, `test_serial_link.py`, `test_vision.py`, `test_web_accessibility.py` | **27 passed**, **`95.75%` branch + line coverage** (`1268` stmts, `308` branches, `>= 95%` gate) |
+| **Python Suite** (`pytest tests --cov=pi/robot --cov-report=term-missing`) | `test_cli_and_loop.py`, `test_config.py`, `test_decision.py`, `test_hud.py`, `test_js_parity.py`, `test_serial_link.py`, `test_vision.py`, `test_web_accessibility.py` | **27 passed**, **`95.75%` branch + line coverage** (`1270` stmts, `308` branches, `>= 95%` gate) |
 | **JavaScript Unit & Parity** (`npm run test:js`) | `tests/js/app.test.mjs` (`node:test`) + `tests/test_js_parity.py` | **5 passed** (`node --test`), `0` parity mismatches |
 | **Web E2E & Accessibility** (`npm run test:e2e`) | `tests/e2e/simulator.spec.mjs` (Playwright Chromium + `@axe-core/playwright`) | **2 passed** (desktop keyboard/preset + `320 px` reflow, **`0` WCAG 2.2 AA violations**) |
 | **Python / JS / C++ / Shell / Docs Linters & Security** | `ruff`, `mypy --strict`, `radon cc` (`<= 10`), `bandit`, `pip-audit --require-hashes --strict`, `vulture`, `eslint`, `prettier`, `cppcheck`, `shellcheck` (CI), `tools/check_links.py`, `cyclonedx-py` | **0 errors, 0 CVEs, 0 broken relative links**, max cyclomatic complexity `B (10)` |
 | **Arduino C++ Firmware Tests** | `arduino/robot_slave/safety_controller.{h,cpp}`, `robot_slave.ino`, `tests/test_arduino_firmware.cpp` | **0 compiler/cppcheck warnings**, **7/7 safety scenarios in CI** |
-| **Mutation Testing** | `mutmut` on `pi/robot` (`[tool.mutmut]` + `.github/workflows/mutation.yml`, manual `workflow_dispatch`) | **Not measured** (optional non-blocking manual CI check) |
+| **Mutation Testing** | `mutmut` on `control.py` + `decision.py` (`test_decision.py` subset via `.github/workflows/mutation.yml` run `47476353676`) | **`284 / 521` (`54.5%`) killed** (`220` survived, `17` no tests — log/reason string mutants included) |
 
 ---
 

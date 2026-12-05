@@ -33,10 +33,10 @@
 ## Results & Verified Metrics
 
 - **Synthetic Compute Benchmark** (`python tests/benchmark.py --iterations 500 --fixture tests/fixtures/sample_track.png` on `Windows-11-10.0.26300-SP0 | Python 3.14.3`):
-  - **Vision ROI (`VisionTracker.detect`)**: `mean = 0.998 ms` (`p50 = 0.880`, `p95 = 1.653`, `p99 = 3.568 ms`, **`2.99%`** of `33.33 ms`)
-  - **HUD JPEG (`render_hud_jpeg`)**: `mean = 0.994 ms` (`p50 = 0.882`, `p95 = 1.575`, `p99 = 2.814 ms`, **`2.98%`** of `33.33 ms`)
-  - **Vision + HUD Combined**: **`1.992 ms`** (**`5.98%`** of the `30 FPS` frame budget, `max_centroid_err = 0.00 px`)
-- **Automated Verification (`27` Python pytest + `5` JS unit + `2` Playwright E2E + `7` C++ scenarios)**: **`95.75%`** Python branch + line coverage, `0` `ruff`/`mypy --strict`/`bandit`/`vulture`/`cppcheck`/`eslint`/`prettier`/link errors, `radon cc <= 10`, `0` Playwright + axe WCAG 2.2 AA violations (desktop + `320 px` reflow), and `0` CVEs (`pip-audit --require-hashes --strict`). Mutation testing (`mutmut`) is manual (`not measured`).
+  - **Vision ROI (`VisionTracker.detect`)**: `mean = 0.941 ms` (`p50 = 0.864`, `p95 = 1.363`, `p99 = 2.349 ms`, **`2.82%`** of `33.33 ms`)
+  - **HUD JPEG (`render_hud_jpeg`)**: `mean = 0.947 ms` (`p50 = 0.860`, `p95 = 1.391`, `p99 = 2.143 ms`, **`2.84%`** of `33.33 ms`)
+  - **Vision + HUD Combined**: **`1.888 ms`** (**`5.66%`** of the `30 FPS` frame budget, `max_centroid_err = 0.00 px`)
+- **Automated Verification (`27` Python pytest + `5` JS unit + `2` Playwright E2E + `7` C++ scenarios)**: **`95.75%`** Python branch + line coverage, `0` `ruff`/`mypy --strict`/`bandit`/`vulture`/`cppcheck`/`eslint`/`prettier`/link errors, `radon cc <= 10`, `0` Playwright + axe WCAG 2.2 AA violations (desktop + `320 px` reflow), `0` CVEs (`pip-audit --require-hashes --strict`), and `284 / 521` (`54.5%`) `mutmut` killed on the `control.py`/`decision.py` subset in Linux CI (`47476353676`).
 
 | Check Suite | Observed Result | Scope |
 | ----------- | --------------- | ----- |
