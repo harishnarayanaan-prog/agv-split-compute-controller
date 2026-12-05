@@ -51,3 +51,13 @@ Generate and validate `sbom.cdx.json` from `pyproject.toml` and `pi/requirements
 ```bash
 cyclonedx-py requirements --pyproject pyproject.toml --output-reproducible --of JSON -o sbom.cdx.json pi/requirements.txt
 ```
+
+---
+
+## Branch Protection (`main`)
+
+Repository rules on `main` enforce green CI checks without locking out the solo maintainer:
+
+- **Required Status Checks (`strict: true`)**: `firmware`, `python (3.11)`, `python (3.12)`, `web`
+- **History Safeguards**: `allow_force_pushes: false`, `allow_deletions: false`
+- **Maintainer Access**: `required_pull_request_reviews: null` and `enforce_admins: false` (so urgent single-maintainer fixes are never blocked while CI & security checks remain mandatory on PRs and branch merges)
