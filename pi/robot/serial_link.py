@@ -10,7 +10,7 @@ import sys
 import time
 from typing import Protocol, Self
 
-from robot.config import RobotConfig, validate_serial_port
+from robot.config import RobotConfig, sanitize_log_text, validate_serial_port
 from robot.control import clamp_pwm
 from robot.enums import FaultState
 
@@ -100,9 +100,14 @@ def _perform_handshake(ser: SerialPortLike, port_name: str) -> None:
         ser.write(b"P\n")
         reply = ser.readline().decode(errors="ignore").strip()
         if reply == "PONG":
-            LOG.info("Arduino %s handshake reply: %s", port_name, reply)
+            LOG.info("Arduino %s handshake reply: %s", sanitize_log_text(port_name), reply)
             return
-        LOG.warning("Arduino %s handshake attempt %d got %r", port_name, attempt + 1, reply)
+        LOG.warning(
+            "Arduino %s handshake attempt %d got %s",
+            sanitize_log_text(port_name),
+            attempt + 1,
+            sanitize_log_text(reply),
+        )
         time.sleep(0.1)
     with contextlib.suppress(OSError):
         ser.close()
@@ -143,7 +148,10 @@ class Uno:
         try:
             self.ser.write(payload)
         except OSError as exc:
-            LOG.error("Serial write failed (%s); latching SERIAL_DISCONNECTED", exc)
+            LOG.error(
+                "Serial write failed (%s); latching SERIAL_DISCONNECTED",
+                sanitize_log_text(str(exc)),
+            )
             self.connected = False
             self.fault_state = FaultState.SERIAL_DISCONNECTED
             return False
@@ -184,7 +192,11 @@ class Uno:
         dist_val, state_val = parse_uno_line(clean)
         if dist_val is None and state_val is None:
             self._parse_errors += 1
-            LOG.warning("Ignoring malformed Arduino line (%d): %r", self._parse_errors, clean[:64])
+            LOG.warning(
+                "Ignoring malformed Arduino line (%d): %s",
+                self._parse_errors,
+                sanitize_log_text(clean[:64]),
+            )
             if self._parse_errors >= _MAX_PARSE_ERRORS:
                 LOG.error("Repeated malformed Arduino lines; commanding safe stop")
                 self.stop()
@@ -211,7 +223,10 @@ class Uno:
                 if clean:
                     self._consume_line(clean)
         except OSError as exc:
-            LOG.error("Serial read failed (%s); latching SERIAL_DISCONNECTED", exc)
+            LOG.error(
+                "Serial read failed (%s); latching SERIAL_DISCONNECTED",
+                sanitize_log_text(str(exc)),
+            )
             self.connected = False
             self.fault_state = FaultState.SERIAL_DISCONNECTED
 

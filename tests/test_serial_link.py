@@ -97,16 +97,20 @@ class SerialLinkTests(unittest.TestCase):
         bad_line_ser = mock.MagicMock()
         bad_line_ser.readline.return_value = b"PONG\n"
         bad_line_ser.in_waiting = 64
-        bad_line_ser.read.return_value = b"GARBAGE\n" * 6
+        bad_line_ser.read.return_value = b"GARBAGE\x1b[31m\x00\n" * 6
         bad_line_mod = types.SimpleNamespace(Serial=mock.MagicMock(return_value=bad_line_ser))
         with (
             mock.patch.object(serial_link, "serial", bad_line_mod),
             mock.patch.object(serial_link.time, "sleep", return_value=None),
+            self.assertLogs("robot.serial", level="WARNING") as serial_logs,
         ):
             uno = green_go.Uno(port="/dev/ttyACM0")
             uno.poll()
             self.assertEqual(uno.fault_state, "SERIAL_PARSE_ERROR")
             bad_line_ser.write.assert_any_call(b"S\n")
+        joined_logs = "\n".join(serial_logs.output)
+        self.assertNotIn("\x1b", joined_logs)
+        self.assertNotIn("\x00", joined_logs)
 
     def test_dummy_uno_context_manager(self) -> None:
         with green_go.DummyUno() as dummy:

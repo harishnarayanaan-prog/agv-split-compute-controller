@@ -187,12 +187,22 @@ class HudServerTests(unittest.TestCase):
             self.assertEqual(err_404.exception.code, 404)
             err_404.exception.close()
 
-            # Sliding-window rate limit check + bounded IP eviction check
+            # Sliding-window expiry pruning + bounded IP eviction check
+            stale_ts = __import__("time").monotonic() - 100.0
+            fresh_ts = __import__("time").monotonic()
+            HudHandler._ip_requests.clear()
+            HudHandler._ip_requests["10.0.0.1"] = __import__("collections").deque([stale_ts])
+            HudHandler._ip_requests["10.0.0.2"] = __import__("collections").deque([fresh_ts])
             HudHandler.max_tracked_ips = 2
-            HudHandler._ip_requests["10.0.0.1"] = HudHandler._ip_requests.get(
-                "10.0.0.1"
-            ) or __import__("collections").deque([0.0])
-            HudHandler._ip_requests["10.0.0.2"] = __import__("collections").deque([0.0])
+            HudHandler.max_requests_per_window = 10
+            with urllib.request.urlopen(
+                urllib.request.Request(f"http://127.0.0.1:{port}/status.json", headers=hdr_auth),
+                timeout=3,
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+            self.assertNotIn("10.0.0.1", HudHandler._ip_requests)
+            self.assertIn("10.0.0.2", HudHandler._ip_requests)
+
             HudHandler.max_requests_per_window = 1
             with self.assertRaises(urllib.error.HTTPError) as err_rl:
                 urllib.request.urlopen(

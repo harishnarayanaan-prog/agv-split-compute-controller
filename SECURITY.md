@@ -8,7 +8,7 @@
 
 ## Scope Notes
 
-- **Diagnostic HUD (`:8080`)**: Intended strictly for **trusted local networks**. Binds to `127.0.0.1` by default, accepts `GET`/`HEAD` only (`405` otherwise), exposes zero motor-control endpoints, fails closed without `HUD_TOKEN` / `--hud-token` on non-loopback hosts, and supports TLS (`--hud-tls-cert` + `--hud-tls-key`).
+- **Diagnostic HUD (`:8080`)**: Intended strictly for **trusted local networks**. Binds to `127.0.0.1` by default, accepts `GET`/`HEAD` only (`405` otherwise), exposes zero motor-control endpoints, fails closed without `HUD_TOKEN` / `--hud-token` on non-loopback hosts, and supports TLS (`--hud-tls-cert` + `--hud-tls-key`). **Plain-HTTP Risk on LAN**: When `--hud-tls-cert` and `--hud-tls-key` are omitted on a non-loopback `--hud-host`, `HUD_TOKEN` headers, `/status.json` telemetry, and `/stream` MJPEG frames traverse the network in **cleartext** HTTP and can be intercepted on shared or untrusted Wi-Fi/LAN segments; enable TLS certificates (`--hud-tls-cert` + `--hud-tls-key`) or tunnel `:8080` over SSH outside trusted lab VLANs.
 - **Ultrasonic Safety Stop**: The HC-SR04 `< 20 cm` obstacle stop and `500 ms` watchdog are **demo-grade educational safeguards**, not a certified industrial safety system.
 
 ## Threat Model & Mitigations

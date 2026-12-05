@@ -321,6 +321,15 @@ class HudHandler(BaseHTTPRequestHandler):
         x_tok = self.headers.get("X-HUD-Token", "")
         return bool(x_tok) and hmac.compare_digest(x_tok, self.auth_token)
 
+    @classmethod
+    def _prune_expired_ips(cls, cutoff: float) -> None:
+        """Evict idle client IPs whose most recent request precedes cutoff."""
+        while cls._ip_requests:
+            _, oldest_hits = next(iter(cls._ip_requests.items()))
+            if oldest_hits and oldest_hits[-1] >= cutoff:
+                break
+            cls._ip_requests.popitem(last=False)
+
     def _acquire_ip_slot(self) -> bool:
         ip = self.client_address[0]
         now = time.monotonic()
@@ -329,6 +338,7 @@ class HudHandler(BaseHTTPRequestHandler):
             cur = self._ip_conns.get(ip, 0)
             if cur >= self.max_conns_per_ip:
                 return False
+            self._prune_expired_ips(cutoff)
             history = self._ip_requests.get(ip)
             if history is None:
                 while len(self._ip_requests) >= self.max_tracked_ips:
