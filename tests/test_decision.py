@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 import green_go
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from robot.config import RobotConfig
 from robot.control import PidController
@@ -171,7 +171,7 @@ class ControlAndDecisionTests(unittest.TestCase):
         self.assertTrue(filt.blocked)
 
     @given(st.integers(-1000, 1000), st.integers(-1000, 1000))
-    @settings(max_examples=80)
+    @settings(max_examples=80, suppress_health_check=[HealthCheck.differing_executors])
     def test_fuzz_clamp_and_ramp_invariants(self, prev: int, target: int) -> None:
         c = green_go.clamp_pwm(target)
         self.assertLessEqual(abs(c), green_go.MAX_PWM)
